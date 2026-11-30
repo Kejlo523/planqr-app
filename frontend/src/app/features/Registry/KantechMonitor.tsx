@@ -7,6 +7,7 @@ import "./AdminRegistry.css";
 import "./KantechMonitor.css";
 import KantechDevTools from "./KantechDevTools";
 import KantechReaders from "./KantechReaders";
+import KantechSettings from "./KantechSettings";
 import { KantechNavigation } from "./KantechNavigation";
 import {
   kantechTime as time, outcomeLabel, rcpDeviceName, rcpReaderRoles, type KantechDevice, type RcpReaderRole,
@@ -39,12 +40,13 @@ export default function KantechMonitor() {
   const [params] = useSearchParams();
   const mode = params.get("dev");
   const dev = mode === "" || mode === "1" || mode === "true" || params.get("") === "dev";
-  const readers = params.get("view") === "readers";
+  const view = params.get("view");
   const session = useProtectedSession();
   return (
     <WorkspaceLayout title="Kantech" login={session?.login} back={{ to: "/adminpanel", label: "Administracja" }}
       navigation={{ ownPlan: canOpenLecturerPlan(session) }}>
-      {readers ? <KantechReaders /> : dev ? <KantechDevTools /> : <KantechLiveMonitor />}
+      {view === "readers" ? <KantechReaders /> : view === "settings" ? <KantechSettings />
+        : dev ? <KantechDevTools /> : <KantechLiveMonitor />}
     </WorkspaceLayout>
   );
 }

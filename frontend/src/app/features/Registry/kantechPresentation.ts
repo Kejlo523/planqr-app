@@ -16,7 +16,7 @@ export const outcomeLabel: Record<string, string> = {
   pending: "Oczekuje na plan",
   choose_lesson: "Oczekuje na wybór zajęć",
   no_match: "Brak pasujących zajęć",
-  attendance_cutoff: "Zapis obecności kończy się 30 minut przed końcem zajęć",
+  attendance_cutoff: "Minął czas zapisu obecności",
   no_session: "Brak otwartej listy",
   unknown_card: "Karta nieprzypisana",
   unknown_reader: "Czytnik nieprzypisany",

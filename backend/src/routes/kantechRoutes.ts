@@ -6,6 +6,7 @@ import { DateTime } from 'luxon';
 import { env } from '../config/env';
 import { getMonitor, incomingReport } from '../attendance/monitor';
 import { captureSettingsInput, readCaptureSettings, updateCaptureSettings } from '../attendance/captureSettings';
+import { attendanceCutoffOptions, attendanceSettingsInput, readAttendanceCutoffMinutes, saveAttendanceCutoffMinutes } from '../attendance/attendanceSettings';
 import { saveReaderReport } from '../attendance/reports';
 import { inventoryReaders, saveInventory } from '../attendance/inventory';
 import { deleteReaderGroup, listKantechDevices, listReaderGroups, readerGroupInput, saveReaderGroup } from '../attendance/readerGroups';
@@ -20,6 +21,39 @@ import { requireLdapAdmin } from '../middlewares/authMiddleware';
 export const kantechIngress = Router();
 export const kantechEvents = Router();
 export const kantechReaders = Router();
+export const kantechSettings = Router();
+
+kantechSettings.use(requireLdapAdmin, (_req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    next();
+});
+
+kantechSettings.get('/', async (_req, res) => {
+    try {
+        res.json({
+            attendanceCutoffMinutes: await readAttendanceCutoffMinutes(attendanceDb),
+            attendanceCutoffOptions,
+            devTools: env.KANTECH_DEV_TOOLS,
+        });
+    } catch {
+        res.status(503).json({ message: 'Nie udało się pobrać ustawień Kantecha.' });
+    }
+});
+
+kantechSettings.put('/', auditAction('KANTECH', 'Zmieniono czas zakończenia zapisu obecności',
+    (req) => typeof req.body?.attendanceCutoffMinutes === 'number'
+        ? `${req.body.attendanceCutoffMinutes} min` : undefined), async (req, res) => {
+    const input = attendanceSettingsInput.safeParse(req.body);
+    if (!input.success) {
+        res.status(400).json({ message: 'Wybierz liczbę minut od 15 do 75 co 5 minut.' });
+        return;
+    }
+    try {
+        res.json(await saveAttendanceCutoffMinutes(attendanceDb, input.data.attendanceCutoffMinutes));
+    } catch {
+        res.status(503).json({ message: 'Nie udało się zapisać ustawień Kantecha.' });
+    }
+});
 
 const campusDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
     .transform((value) => DateTime.fromISO(value, { zone: CAMPUS_ZONE }))

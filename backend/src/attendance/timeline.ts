@@ -32,6 +32,7 @@ export interface Scan {
     selectedKey: string | null;
     resolution: string;
     rulesVersion?: number;
+    attendanceCutoffMinutes?: number;
 }
 
 export interface Member {
@@ -56,7 +57,9 @@ const READER_DEBOUNCE = 3_000;
 const SINGLE_READER_CLOSE_DELAY = 60_000;
 
 export const ATTENDANCE_RULES_VERSION = 2;
-export const attendanceDeadline = (end: string) => Date.parse(end) - 30 * 60_000;
+export const DEFAULT_ATTENDANCE_CUTOFF_MINUTES = 30;
+export const attendanceDeadline = (end: string, minutes = DEFAULT_ATTENDANCE_CUTOFF_MINUTES) =>
+    Date.parse(end) - minutes * 60_000;
 export const readerGroupScope = (id: number) => `group:${id}`;
 export const isReaderGroupScope = (scope: string) => scope.startsWith('group:');
 
@@ -130,7 +133,9 @@ export function buildTimeline(scans: Scan[], manualCloses: ReadonlyMap<string, D
         }
 
         const currentRules = scan.rulesVersion === ATTENDANCE_RULES_VERSION;
-        const endOfAttendance = currentRules ? attendanceDeadline : Date.parse;
+        const endOfAttendance = currentRules
+            ? (end: string) => attendanceDeadline(end, scan.attendanceCutoffMinutes)
+            : Date.parse;
         const eligible = scan.candidates.filter((lesson) =>
             at >= Date.parse(lesson.start) - OPEN_WINDOW && at < endOfAttendance(lesson.end),
         );
@@ -138,7 +143,8 @@ export function buildTimeline(scans: Scan[], manualCloses: ReadonlyMap<string, D
             ? eligible.find(({ key }) => key === scan.selectedKey)
             : eligible.length === 1 ? eligible[0] : undefined;
         if (!lesson) {
-            const noLesson = scan.resolution === 'pending' ? 'pending' : 'no_match';
+            const noLesson = scan.resolution === 'pending' || scan.resolution === 'attendance_cutoff'
+                ? scan.resolution : 'no_match';
             outcomes.set(scan.id, eligible.length > 1 ? 'choose_lesson'
                 : isLecturer ? noLesson : 'no_session');
             continue;

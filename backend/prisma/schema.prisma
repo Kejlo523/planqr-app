@@ -289,6 +289,11 @@ model KantechCaptureSettings {
   activeFrom DateTime?          @db.Timestamptz(3)
 }
 
+model KantechAttendanceSettings {
+  id                      Int @id
+  attendanceCutoffMinutes Int @default(30)
+}
+
 model KantechEvent {
   id          String   @id
   readerId    String
@@ -362,6 +367,7 @@ model AttendanceScan {
   resolution     String   @default("none")
   outcome        String   @default("received")
   rulesVersion   Int      @default(1)
+  attendanceCutoffMinutes Int @default(30)
 
   @@index([roomKey, occurredAt, id])
   @@index([resolution, retryAt])

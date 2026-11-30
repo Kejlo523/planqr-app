@@ -341,6 +341,24 @@ async function browserSmoke(api, simulator, password, directory) {
         assert.ok(simulatedContent.includes(Buffer.from('L7')));
         assert.ok(simulatedContent.includes(Buffer.from('Prowadzący Testowy')));
         await page.goto(url + '/adminpanel/kantech?view=readers');
+        await page.getByRole('link', { name: 'Ustawienia', exact: true }).click();
+        await page.getByRole('heading', { name: 'Ustawienia Kantecha' }).waitFor();
+        const cutoff = page.getByRole('combobox', { name: 'Czas przed końcem zajęć' });
+        await cutoff.waitFor();
+        assert.equal(await cutoff.inputValue(), '30');
+        assert.deepEqual(await cutoff.locator('option').evaluateAll((options) => options.map(({ value }) => Number(value))),
+            Array.from({ length: 13 }, (_, index) => 15 + index * 5));
+        await cutoff.selectOption('25');
+        await page.getByRole('button', { name: 'Zapisz ustawienie' }).click();
+        await page.getByRole('status').getByText('Zapisano ustawienie.').waitFor();
+        await page.reload();
+        await cutoff.waitFor();
+        assert.equal(await cutoff.inputValue(), '25');
+        await cutoff.selectOption('30');
+        await page.getByRole('button', { name: 'Zapisz ustawienie' }).click();
+        await page.getByRole('status').getByText('Zapisano ustawienie.').waitFor();
+
+        await page.getByRole('link', { name: 'Czytniki', exact: true }).click();
         const rcpGroups = page.getByRole('region', { name: 'Grupy urządzeń RCP' });
         await rcpGroups.getByRole('button', { name: 'Dodaj grupę' }).click();
         await rcpGroups.getByLabel('Nazwa grupy').fill('Konfiguracja testowa');
@@ -1008,12 +1026,39 @@ async function main() {
         assert.equal(expired.closedAt, at(-110));
         assert.deepEqual(expired.students.map(({ username }) => username), ['s123456']);
         assert.ok((await live()).events.some(({ label, outcome }) => label === 's22222' && outcome === 'no_session'));
+
+        const settingsUrl = api + '/api/kantech/settings';
+        const saveCutoff = (attendanceCutoffMinutes, authorized = headers) =>
+            request(settingsUrl, { method: 'PUT', json: { attendanceCutoffMinutes }, headers: authorized });
+        assert.equal((await request(settingsUrl)).status, 401);
+        assert.equal((await request(settingsUrl, { headers: lecturer })).status, 403);
+        assert.equal((await saveCutoff(25, {})).status, 401);
+        assert.equal((await saveCutoff(25, lecturer)).status, 403);
+        for (const invalid of [10, 26, 80, '25']) assert.equal((await saveCutoff(invalid)).status, 400);
+        assert.equal((await saveCutoff(25)).status, 200);
+        assert.ok((await request(simulator + '/test/schedule', { json: [event(9452, -200, 1_480)] })).ok);
+        await emit('WISYNC_1', at(-80), '49703');
+        await waitFor('lecturer opens in the new five-minute window', async () => (await list(9452)).ok);
+        assert.equal((await saveCutoff(75)).status, 200);
+        await emit('s123456', at(-40), '49704');
+        await emit('s22222', at(-20), '49701');
+        const previousDeadline = await waitFor('changing the limit preserves the earlier session deadline', async () => {
+            const value = await (await list(9452)).json();
+            return value.status === 'closed' && value.totalPresent === 1 && value;
+        });
+        assert.equal(previousDeadline.closedAt, at(-20));
+        assert.deepEqual(previousDeadline.students.map(({ username }) => username), ['s123456']);
+        await waitFor('tap at the configured deadline is excluded', async () =>
+            (await live()).events.some(({ label, outcome, occurredAt }) =>
+                label === 's22222' && outcome === 'no_session' && occurredAt === at(-20)));
         assert.equal((await request(groupsUrl + '/' + groupId, { method: 'DELETE', headers })).status, 204);
         console.log('RCP discovery and configuration, shared attendance, LDAP names, owner-only close and automatic deadline passed.');
 
         await stop(server);
         server = startBackend('observe');
         headers = await authenticate();
+        assert.equal((await (await request(settingsUrl, { headers })).json()).attendanceCutoffMinutes, 75);
+        assert.equal((await saveCutoff(30)).status, 200);
         const modeUrl = api + '/api/kantech/events/mode';
         const changeMode = (mode, authorized = headers) => request(modeUrl, { headers: authorized, json: { mode } });
         assert.equal((await live()).mode, 'observe');

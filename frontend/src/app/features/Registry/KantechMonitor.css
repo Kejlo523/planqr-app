@@ -73,6 +73,12 @@
 .kantech-monitor__error { padding: .75rem 1rem; background: var(--admin-danger-soft); }
 .kantech-monitor :focus-visible { outline: 2px solid var(--pq-focus); outline-offset: 2px; }
 
+.kantech-settings__body { display: grid; gap: .9rem; padding: 1rem; }
+.kantech-settings__form { display: flex; align-items: end; flex-wrap: wrap; gap: .65rem 1rem; }
+.kantech-settings__form label { width: min(100%, 14rem); }
+.kantech-settings__note { color: var(--admin-text-muted); font-size: .875rem; }
+.kantech-settings__saved { color: var(--admin-success); }
+
 @container kantech (max-width: 48rem) {
   .kantech-monitor__filters { display: block; }
   .kantech-monitor__filter-quick {

@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const { createServer } = require('node:http');
-const { buildTimeline } = require('../dist/attendance/timeline');
+const { ATTENDANCE_RULES_VERSION, buildTimeline } = require('../dist/attendance/timeline');
 const { parseReaderSnapshot, parseSmartServiceDoors, parseSmartServiceDoorState, SmartService } = require('../dist/attendance/smartService');
 const { parseCampusTime } = require('../dist/attendance/scheduleTime');
 const { cardAliasKeys, normalizeCardAlias, normalizeCardLogin } = require('../dist/attendance/cardAlias');
@@ -57,6 +57,23 @@ test('an ambiguous lesson starts only after a choice and recomputes buffered par
     assert.equal(actual.lesson.id, '43');
     assert.equal(actual.members.size, 1);
     assert.equal(actual.closesAt.toISOString(), end);
+});
+
+test('the opener fixes the configured deadline across later taps', () => {
+    const opener = {
+        ...scan('open', time('10:33:00'), 'lecturer', [lesson]),
+        rulesVersion: ATTENDANCE_RULES_VERSION, attendanceCutoffMinutes: 25,
+    };
+    const before = {
+        ...scan('before', time('10:34:59'), 'student'),
+        rulesVersion: ATTENDANCE_RULES_VERSION, attendanceCutoffMinutes: 75,
+    };
+    const deadline = scan('deadline', time('10:35:00'), 'late');
+    const { sessions, outcomes } = buildTimeline([opener, before, deadline], new Map());
+    const [session] = sessions.values();
+    assert.equal(session.closesAt.toISOString(), time('10:35:00'));
+    assert.equal(outcomes.get('before'), 'recorded');
+    assert.equal(outcomes.get('deadline'), 'no_session');
 });
 
 test('paired attendance uses the opening reader, keeps one row and closes only at the assigned exit', () => {

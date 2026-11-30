@@ -6,6 +6,7 @@ import { attendanceIdentity } from './identity';
 import { attendanceDb } from './store';
 import { ATTENDANCE_RULES_VERSION, attendanceDeadline, buildTimeline, readerGroupScope, type Lesson, type Scan } from './timeline';
 import { listKantechDevices } from './readerGroups';
+import { readAttendanceCutoffMinutes } from './attendanceSettings';
 
 interface SimulationInput {
     readerId: string;
@@ -110,10 +111,11 @@ export async function simulateScan(login: string, input: SimulationInput) {
     } else {
         const demoStart = Date.parse(events.find((item) => item.source === 'demo')?.occurredAt ?? event.occurredAt);
         const configured = Boolean(scope || exitReaderId);
+        const attendanceCutoffMinutes = await readAttendanceCutoffMinutes(attendanceDb);
         const candidates = card.isLecturer && (!configured || direction === 'ENTRY') ? input.source === 'demo' ? [{
             id: 'demo', key: 'demo-session', title: 'Zajęcia testowe',
             start: new Date(demoStart).toISOString(),
-            end: new Date(demoStart + 60 * 60_000).toISOString(),
+            end: new Date(demoStart + 90 * 60_000).toISOString(),
         }] : card.scheduleId ? await findLessons(card.scheduleId, at, env.ZUT_SCHEDULE_STUDENT_URL)
             : await findLecturerLessons(card.login, profile, at, env.ZUT_SCHEDULE_STUDENT_URL) : [];
         const simulatedRoom = scope ? `${scope}:${input.source}` : JSON.stringify([input.source, entry?.id ?? input.readerId]);
@@ -122,13 +124,14 @@ export async function simulateScan(login: string, input: SimulationInput) {
             alias, login: card.login, name: card.name, album: card.album, scheduleId: card.scheduleId,
             readerDirection: configured ? direction : null, exitReaderId, isLecturer: card.isLecturer,
             rulesVersion: configured ? ATTENDANCE_RULES_VERSION : undefined,
+            attendanceCutoffMinutes,
             occurredAt: at, candidates, selectedKey: null, resolution: 'no_match',
         };
         const scans = events.flatMap((item) => item.scan?.roomKey === simulatedRoom ? [item.scan] : []);
         const timeline = buildTimeline([...scans, event.scan], new Map());
         event.outcome = timeline.outcomes.get(id) ?? 'received';
         if (input.source === 'live' && event.outcome === 'no_match' && candidates.length
-            && candidates.every(({ end }) => +at >= attendanceDeadline(end))) {
+            && candidates.every(({ end }) => +at >= attendanceDeadline(end, attendanceCutoffMinutes))) {
             event.outcome = 'attendance_cutoff';
         }
         event.lesson = [...timeline.sessions.values()].find(({ opener }) => opener.id === id)?.lesson;

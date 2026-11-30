@@ -72,7 +72,9 @@ Urządzenia wykryte przez SmartService są dostępne przy dodawaniu i edycji gru
 
 Jawne przypisania aliasów, np. `WISYNC_5`, mają pierwszeństwo przed automatycznym rozpoznaniem. Karta studenta w formacie `s<numer albumu>` jest rozpoznawana bez przypisania, a cyfry po `s` trafiają na listę jako numer albumu. Dla prowadzącego aplikacja korzysta z imienia i nazwiska z pamięci LDAP. Przy braku profilu szuka w Planie ZUT jednoznacznego dopasowania inicjału i nazwiska z loginu. Zajęcia wybiera z planu prowadzącego według godziny odbicia karty.
 
-Odczyt karty z adresem w domenie ZUT jest rozpoznawany po loginie przed `@`. Prowadzący otwiera listę na wejściu. Studenci i pozostali prowadzący mogą dopisać się raz przez dowolny czytnik grupy. Listę zamyka osoba, która ją otworzyła, po odbiciu na wyjściu w tej grupie. Czytnik dwukierunkowy pozwala zamknąć listę po upływie co najmniej 60 sekund od otwarcia. Nowe listy zamykają się automatycznie 30 minut przed końcem zajęć. W panelu obecności wyświetlamy login oraz imię i nazwisko z LDAP, gdy profil jest dostępny.
+Odczyt karty z adresem w domenie ZUT jest rozpoznawany po loginie przed `@`. Prowadzący otwiera listę na wejściu. Studenci i pozostali prowadzący mogą dopisać się raz przez dowolny czytnik grupy. Listę zamyka osoba, która ją otworzyła, po odbiciu na wyjściu w tej grupie. Czytnik dwukierunkowy pozwala zamknąć listę po upływie co najmniej 60 sekund od otwarcia. W panelu obecności wyświetlamy login oraz imię i nazwisko z LDAP, gdy profil jest dostępny.
+
+W **Kantech → Ustawienia** administrator LDAP wybiera, ile minut przed końcem zajęć lista zamknie się automatycznie. Dostępne są wartości od 15 do 75 co 5 minut, domyślnie 30. Zmiana dotyczy nowych list. `GET /api/kantech/settings` zwraca aktualną wartość i dostępne opcje. `PUT /api/kantech/settings` zapisuje pole `attendanceCutoffMinutes`.
 
 Wartości z `KANTECH_DOOR_IDS` służą do jednorazowego importu czytników do podglądu odbić, jeśli baza nie ma jeszcze zapisanych czytników.
 

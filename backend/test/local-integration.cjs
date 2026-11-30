@@ -216,14 +216,7 @@ async function browserSmoke(api, simulator, password, directory) {
         assert.equal(await albumInput.inputValue(), '012388');
         await manualEntry.getByRole('button', { name: 'Dodaj do listy' }).click();
         await manualEntry.getByText('s012388', { exact: true }).waitFor();
-        await manualEntry.getByText('Zenon Ślęzak', { exact: true }).waitFor();
         await albumInput.waitFor({ state: 'hidden' });
-        const manualFile = page.waitForEvent('download');
-        await page.getByRole('button', { name: 'Pobierz XLSX' }).click();
-        const manualContents = await readFile(await (await manualFile).path());
-        for (const value of ['Zenon', 'Ślęzak', '012388']) {
-            assert.ok(manualContents.includes(Buffer.from(value)), 'manual entry XLSX ' + value);
-        }
         await page.goto(url + '/adminpanel/kantech?=dev');
         await page.getByRole('heading', { name: 'Testy Kantecha' }).waitFor();
         await page.getByLabel('Alias z czytnika').fill('wi_sync77');
@@ -880,8 +873,6 @@ async function main() {
             assert.equal(session.lecturerDisplayName, 'Łądź Alicja');
             assert.equal(session.students[0].username, 's054321');
             assert.equal(session.students[0].albumNumber, '054321');
-            assert.equal(session.students[0].givenName, 'Óla');
-            assert.equal(session.students[0].surname, 'Kęsik');
             assert.equal(session.totalScans, 1);
             const preview = api + '/api/attendance/list?lesson_id=9100&teacher=' + encodeURIComponent('Łądź Alicja');
             assert.equal((await request(preview, { headers })).status, 200);

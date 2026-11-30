@@ -42,7 +42,7 @@ type MemberProfile = { displayName: string; givenName: string | null; surname: s
 async function memberProfiles(members: AttendanceMember[]) {
     const usernames = [...new Set(members.map(profileLogin))];
     const profiles = new Map<string, MemberProfile>(await findCachedLdapUsersByUsername(usernames));
-    if (!directory.canLookupUsers()) return profiles;
+    if (!directory.isConfigured()) return profiles;
     const now = Date.now();
     for (const [username, retryAt] of nextProfileLookup) {
         if (retryAt <= now) nextProfileLookup.delete(username);

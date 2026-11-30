@@ -20,8 +20,17 @@ export class LdapDirectoryService {
     private readonly ldapUrl = env.LDAP_URL;
     private readonly ldapDnPattern = env.LDAP_DN;
 
+    /** Scheduled bulk synchronisation of the whole directory into ldap_users. */
     isConfigured() {
         return env.LDAP_SYNC_ENABLED;
+    }
+
+    /**
+     * Targeted lookups of specific users, e.g. attendance participants who never signed in to PlanQR.
+     * They only need a reachable directory and stay available when the bulk sync is disabled.
+     */
+    canLookupUsers() {
+        return Boolean(this.ldapUrl.trim());
     }
 
     async findUsers(usernames: string[]): Promise<Map<string, LdapDirectoryUser>> {
@@ -29,9 +38,9 @@ export class LdapDirectoryService {
             new Set(usernames.map(normalizeUsername).filter(Boolean))
         );
 
-        if (!normalizedUsernames.length || !this.isConfigured()) {
+        if (!normalizedUsernames.length || !this.canLookupUsers()) {
             console.log(
-                `[LDAP Directory] Skipping known-user lookup. configured=${this.isConfigured()}, requested=${normalizedUsernames.length}.`
+                `[LDAP Directory] Skipping known-user lookup. available=${this.canLookupUsers()}, requested=${normalizedUsernames.length}.`
             );
             return new Map();
         }

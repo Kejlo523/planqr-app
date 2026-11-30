@@ -8,6 +8,9 @@ module.exports = function startFixtureLdap(port, host, password, additionalAdmin
     const users = {
         'pilot-admin': { givenName: 'Testowy', sn: 'Prowadzacy', title: 'teacher' },
         'lecturer-two': { givenName: 'Testowy', sn: 'Drugi', title: 'teacher' },
+        // Students who never sign in to PlanQR, so their names come only from a directory lookup.
+        s012388: { givenName: 'Zenon', sn: 'Ślęzak', title: 'student' },
+        s054321: { givenName: 'Óla', sn: 'Kęsik', title: 'student' },
     };
     const adminLogin = additionalAdmin.login?.trim().toLowerCase();
     if (adminLogin || additionalAdmin.password) {

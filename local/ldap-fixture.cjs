@@ -8,9 +8,10 @@ module.exports = function startFixtureLdap(port, host, password, additionalAdmin
     const users = {
         'pilot-admin': { givenName: 'Testowy', sn: 'Prowadzacy', title: 'teacher' },
         'lecturer-two': { givenName: 'Testowy', sn: 'Drugi', title: 'teacher' },
-        // Students who never sign in to PlanQR, so their names come only from a directory lookup.
-        s012388: { givenName: 'Zenon', sn: 'Ślęzak', title: 'student' },
-        s054321: { givenName: 'Óla', sn: 'Kęsik', title: 'student' },
+        // Students who never sign in to PlanQR. As in the ZUT directory, their uid is <letters><album>,
+        // while PlanQR knows them as s<album>, so their names come only from the album lookup.
+        zs012388: { givenName: 'Zenon', sn: 'Ślęzak', title: 'student' },
+        ok054321: { givenName: 'Óla', sn: 'Kęsik', title: 'student' },
     };
     const adminLogin = additionalAdmin.login?.trim().toLowerCase();
     if (adminLogin || additionalAdmin.password) {

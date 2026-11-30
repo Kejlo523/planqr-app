@@ -1,14 +1,8 @@
 import ldap from 'ldapjs';
 import { env } from '../config/env';
+import { matchStudentsByAlbum, planqrStudentLogin, type LdapDirectoryUser } from './ldapStudentAlbum';
 
-export interface LdapDirectoryUser {
-    username: string;
-    displayName: string;
-    givenName: string;
-    surname: string;
-    title: string;
-    email: string;
-}
+export type { LdapDirectoryUser } from './ldapStudentAlbum';
 
 const normalizeText = (value?: string | null) => String(value ?? '').trim();
 const normalizeUsername = (value?: string | null) => normalizeText(value).toLowerCase();
@@ -69,8 +63,23 @@ export class LdapDirectoryService {
                 }
             }
 
+            const studentLogins = normalizedUsernames.filter(
+                (username) => !users.has(username) && planqrStudentLogin.test(username)
+            );
+            let studentsByAlbum = 0;
+            let ambiguousAlbums = 0;
+            for (let index = 0; index < studentLogins.length; index += batchSize) {
+                const batch = studentLogins.slice(index, index + batchSize);
+                const { matches, ambiguous } = matchStudentsByAlbum(batch, await this.searchStudentsByAlbum(client, batch));
+                for (const [login, user] of matches) {
+                    users.set(login, user);
+                }
+                studentsByAlbum += matches.size;
+                ambiguousAlbums += ambiguous;
+            }
+
             console.log(
-                `[LDAP Directory] Finished known-user lookup. requested=${normalizedUsernames.length}, found=${users.size}.`
+                `[LDAP Directory] Finished known-user lookup. requested=${normalizedUsernames.length}, found=${users.size}, studentsByAlbum=${studentsByAlbum}/${studentLogins.length}, ambiguousAlbums=${ambiguousAlbums}.`
             );
             return users;
         } finally {
@@ -147,6 +156,50 @@ export class LdapDirectoryService {
                     }
 
                     resolve(users);
+                });
+            });
+        });
+    }
+
+    private searchStudentsByAlbum(client: ldap.Client, logins: string[]) {
+        return new Promise<LdapDirectoryUser[]>((resolve, reject) => {
+            const entries: LdapDirectoryUser[] = [];
+            const albums = logins
+                .map((login) => planqrStudentLogin.exec(login)?.[1])
+                .filter((album): album is string => Boolean(album));
+            if (!albums.length) {
+                resolve(entries);
+                return;
+            }
+
+            const uidFilters = albums.map((album) => `(uid=*${this.escapeLdapFilterValue(album)})`).join('');
+            const searchOptions: ldap.SearchOptions = {
+                scope: 'sub',
+                filter: `(&(title=student)(|${uidFilters}))`,
+                attributes: ['uid', 'givenName', 'sn', 'title', 'mail', 'displayName', 'cn'],
+            };
+
+            client.search(this.getSearchBaseDn(), searchOptions, (error, result) => {
+                if (error) {
+                    reject(error);
+                    return;
+                }
+
+                result.on('searchEntry', (entry) => {
+                    const user = this.toDirectoryUser(entry);
+                    if (user) {
+                        entries.push(user);
+                    }
+                });
+
+                result.on('error', reject);
+                result.on('end', (status) => {
+                    if (status && status.status !== 0) {
+                        reject(new Error(`LDAP student album search ended with status ${status.status}`));
+                        return;
+                    }
+
+                    resolve(entries);
                 });
             });
         });

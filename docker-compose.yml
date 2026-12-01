@@ -41,6 +41,8 @@ services:
   frontend:
     build:
       context: ./frontend
+      additional_contexts:
+        planqr-git: ./.git
     environment:
       BACKEND_INTERNAL_URL: ${BACKEND_INTERNAL_URL}
       ZUT_SCHEDULE_STUDENT_URL: ${ZUT_SCHEDULE_STUDENT_URL}

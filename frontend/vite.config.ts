@@ -1,6 +1,7 @@
 /// <reference types="node" />
 import { defineConfig, loadEnv } from 'vite'
 import react from '@vitejs/plugin-react-swc'
+import { execFileSync } from 'child_process'
 import fs from 'fs'
 import path, { dirname } from 'path'
 import { fileURLToPath } from 'url'
@@ -8,6 +9,31 @@ import { fileURLToPath } from 'url'
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = dirname(__filename)
 const rootEnvDir = path.resolve(__dirname, '..')
+
+// Release metadata shown on the admin "Wersja" page. The Docker build passes the
+// repository's .git as PLANQR_GIT_DIR; local builds read the checkout directly.
+const readBuildInfo = () => {
+  const gitDir = process.env.PLANQR_GIT_DIR || path.join(rootEnvDir, '.git')
+  const git = (...args: string[]) => {
+    try {
+      return execFileSync('git', ['--git-dir', gitDir, '-c', 'safe.directory=*', ...args], {
+        encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+      }).trim() || null
+    } catch {
+      return null
+    }
+  }
+  const [commit, committedAt, subject] = (git('log', '-1', '--format=%H%x00%cI%x00%s') ?? '').split('\0')
+  const branch = git('rev-parse', '--abbrev-ref', 'HEAD')
+
+  return {
+    commit: commit || null,
+    committedAt: committedAt || null,
+    subject: subject || null,
+    branch: branch && branch !== 'HEAD' ? branch : null,
+    builtAt: new Date().toISOString(),
+  }
+}
 
 const getRequiredEnv = (env: Record<string, string>, key: string) => {
   const value = env[key]
@@ -53,6 +79,9 @@ export default defineConfig(({ mode, command }) => {
     envDir: rootEnvDir,
     envPrefix: ['VITE_', 'ZUT_'],
     plugins: [react()],
+    define: {
+      __PLANQR_BUILD__: JSON.stringify(readBuildInfo()),
+    },
   }
 
   if (command !== 'serve') {

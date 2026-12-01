@@ -9,6 +9,7 @@ import ProtectedRoute from "./ProtectedRoute";
 import AccessDenied from "../features/AccessDenied";
 import KantechMonitor from "../features/Registry/KantechMonitor";
 import AdminAuditLog from "../features/Registry/AdminAuditLog";
+import AdminVersion from "../features/Registry/AdminVersion";
 
 export const routes: RouteObject[] = [
     {
@@ -20,6 +21,14 @@ export const routes: RouteObject[] = [
                 element: (
                     <ProtectedRoute requirement="admin">
                         <AdminAuditLog />
+                    </ProtectedRoute>
+                )
+            },
+            {
+                path: 'adminpanel/wersja',
+                element: (
+                    <ProtectedRoute requirement="admin">
+                        <AdminVersion />
                     </ProtectedRoute>
                 )
             },

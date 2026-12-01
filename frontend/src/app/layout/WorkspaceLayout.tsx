@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type HTMLAttributes, type ReactNode } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { FaBars, FaChevronLeft, FaChevronRight, FaSignOutAlt, FaTimes, FaUser } from "react-icons/fa";
 import { useTheme } from "../../context/ThemeContext";
 import AdminPanelSidebar, {
@@ -145,6 +145,17 @@ export function WorkspaceLayout({ title, login, back, onLogout, navigation, chil
     select?.(key);
   };
   const navigationLabel = navigation ? "Widoki panelu administracyjnego" : "Widoki prowadzącego";
+  // Release information is for administrators only, so it is shown only with the admin navigation.
+  const versionLink = (compact: boolean, unavailable = false) => navigation ? (
+    <nav className="workspace-version" aria-label="Informacje o wersji">
+      <Link to="/adminpanel/wersja" className="admin-nav__button" title={compact ? "Wersja" : undefined}
+        aria-current={pathname === "/adminpanel/wersja" ? "page" : undefined}
+        tabIndex={unavailable ? -1 : undefined} onClick={mobileOpen ? closeMenu : undefined}>
+        <i className="fas fa-code-branch" aria-hidden="true" />
+        <span className="admin-nav__label">Wersja</span>
+      </Link>
+    </nav>
+  ) : null;
   const accountProps = { login, role: navigation ? "Administrator" : "Prowadzący", signingOut, onLogout: () => void signOut() };
 
   return (
@@ -168,6 +179,7 @@ export function WorkspaceLayout({ title, login, back, onLogout, navigation, chil
       <aside className="workspace-sidebar" id="workspace-sidebar">
         <AdminPanelSidebar groups={groups} ariaLabel={navigationLabel}
           compact={collapsed} onItemSelect={selectItem} />
+        {versionLink(collapsed)}
         <WorkspaceAccount {...accountProps} />
       </aside>
       <div className="workspace-layout__content">{children}</div>
@@ -202,6 +214,7 @@ export function WorkspaceLayout({ title, login, back, onLogout, navigation, chil
             <AdminPanelSidebar className="admin-nav--mobile" groups={groups}
               ariaLabel={navigationLabel} unavailable={!mobileOpen} onItemSelect={selectItem} onLinkSelect={closeMenu} />
           </div>
+          {versionLink(false, !mobileOpen)}
           <WorkspaceAccount {...accountProps} unavailable={!mobileOpen} />
         </aside>
       </div>

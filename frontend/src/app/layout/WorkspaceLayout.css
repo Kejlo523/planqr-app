@@ -23,6 +23,13 @@
 .workspace-layout[data-sidebar="collapsed"] { --sidebar-width: 4rem; }
 .workspace-sidebar { display: none; }
 
+.workspace-version {
+  flex: none;
+  padding: .45rem .85rem;
+  border-top: 1px solid var(--pq-line);
+  background: var(--pq-nav);
+}
+
 .workspace-account {
   flex: none;
   display: grid;
@@ -116,6 +123,7 @@
     padding-inline: 0;
   }
   .workspace-layout[data-sidebar="collapsed"] .workspace-sidebar .admin-nav__label { width: 0; }
+  .workspace-layout[data-sidebar="collapsed"] .workspace-sidebar .workspace-version { padding-inline: .5rem; }
   .workspace-layout[data-sidebar="collapsed"] .workspace-sidebar .workspace-account {
     grid-template-columns: minmax(0, 1fr);
     justify-items: center;

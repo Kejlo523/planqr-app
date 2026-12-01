@@ -1,4 +1,0 @@
-requests
-flask
-flask-cors
-psycopg[binary]

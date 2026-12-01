@@ -4,8 +4,6 @@
 - `backend/` zawiera API TypeScript, proces Kantech, migracje Prisma i Dockerfile backendu.
 - `docker-compose.yml` uruchamia aplikację, a `compose.local.yml` dodaje symulatory i połączenie z lokalną bazą. PostgreSQL i jego Compose są w sąsiednim repozytorium `planqr-db`.
 
-W `legacy/kantech-python/` jest wcześniejszy klient SmartService, przydatny do porównania danych z czytnika podczas pilotażu.
-
 ## Uruchomienie lokalne na Windows
 
 Umieść oba repozytoria obok siebie. Uruchom Docker Desktop z WSL 2 i w katalogu `planqr-app` wykonaj w PowerShellu:

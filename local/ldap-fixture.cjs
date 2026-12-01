@@ -12,6 +12,7 @@ module.exports = function startFixtureLdap(port, host, password, additionalAdmin
         // while PlanQR knows them as s<album>, so their names come only from the album lookup.
         zs012388: { givenName: 'Zenon', sn: 'Ślęzak', title: 'student' },
         ok054321: { givenName: 'Óla', sn: 'Kęsik', title: 'student' },
+        mt012345: { givenName: 'Marta', sn: 'Świątek', title: 'student' },
     };
     const adminLogin = additionalAdmin.login?.trim().toLowerCase();
     if (adminLogin || additionalAdmin.password) {

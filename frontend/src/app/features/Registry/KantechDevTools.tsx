@@ -119,7 +119,8 @@ export default function KantechDevTools() {
     finally { setTeacherBusy(false); }
   };
   const edit = (card: Card) => {
-    setAssignment({ alias: card.alias, role: card.scheduleId ? "lecturer" : "participant", target: card.album ?? card.login, name: card.name });
+    setAssignment({ alias: card.alias, role: card.scheduleId ? "lecturer" : "participant",
+      target: card.login, name: card.name === card.login || card.name === card.album ? "" : card.name });
     setTeacher(undefined);
     setPlan(undefined); setMatches([]); setTeacherNotice(""); setMappingNotice("");
     if (card.scheduleId) void choose({ id: card.scheduleId, name: card.name });
@@ -137,7 +138,7 @@ export default function KantechDevTools() {
       setScanAlias(card.alias);
       setSnapshot((current) => current && { ...current, cards: [...current.cards.filter((row) => row.alias !== card.alias), card]
         .sort((a, b) => a.alias.localeCompare(b.alias)) });
-      setMappingNotice(card.alias + " → " + (card.album ?? card.name));
+      setMappingNotice(card.alias + " → " + card.login);
     } catch (error) { setMappingNotice((error as Error).message); }
     finally { setSaving(false); }
   };
@@ -192,10 +193,10 @@ export default function KantechDevTools() {
               <label>Typ przypisania<select value={assignment.role} onChange={(event) => update({ role: event.target.value as Assignment["role"] })}>
                 <option value="participant">Uczestnik</option><option value="lecturer">Prowadzący</option>
               </select></label>
-              <label>{assignment.role === "lecturer" ? "Login prowadzącego w PlanQR" : "Nazwa, login lub numer albumu"}
+              <label>{assignment.role === "lecturer" ? "Login prowadzącego w PlanQR" : "Login lub numer albumu"}
                 <input value={assignment.target} onChange={(event) => update({ target: event.target.value })}
-                  placeholder={assignment.role === "lecturer" ? "Login uczelniany" : "np. klęsk lub 123456"} required maxLength={128} /></label>
-              {assignment.role === "participant" ? <label>Etykieta wyświetlana, opcjonalnie
+                  placeholder={assignment.role === "lecturer" ? "Login uczelniany" : "np. s123456"} required maxLength={128} /></label>
+              {assignment.role === "participant" ? <label>Etykieta w symulacji (opcjonalna)
                 <input value={assignment.name} onChange={(event) => update({ name: event.target.value })} maxLength={128} /></label>
               : <div className="kantech-dev__form">
                 <label>Nazwisko w Planie ZUT<input value={query} onChange={(event) => setQuery(event.target.value)} maxLength={120}
@@ -229,7 +230,10 @@ export default function KantechDevTools() {
             <h3>Zapisane przypisania</h3>
             {snapshot.cards.length ? <ul className="kantech-dev__items">{snapshot.cards.map((card) => (
               <li key={card.alias} className="kantech-dev__row">
-                <span><strong>{card.alias}</strong> → {card.album ?? card.name}{card.scheduleId && " · " + card.login}</span>
+                <span>
+                  <strong>{card.alias}</strong> → {card.login}
+                  {card.name !== card.login && card.name !== card.album && <small>Etykieta {card.name}</small>}
+                </span>
                 <button type="button" className="admin-button admin-button--ghost admin-button--small"
                   onClick={() => edit(card)} disabled={teacherBusy} aria-label={"Edytuj " + card.alias}>Edytuj</button>
               </li>

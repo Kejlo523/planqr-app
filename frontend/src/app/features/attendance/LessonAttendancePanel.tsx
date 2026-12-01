@@ -187,13 +187,14 @@ export default function LessonAttendancePanel({
           <ul className="lesson-attendance__list">
             {draft.rows.map((row) => {
               const account = row.username || row.albumNumber;
-              const name = [row.givenName, row.surname].filter(Boolean).join(" ") || row.displayName;
-              const identity = account || name;
+              const ldapName = [row.givenName, row.surname].filter(Boolean).join(" ");
+              const identity = ldapName || account || row.displayName;
+              const detail = ldapName ? account : row.displayName;
               return (
                 <li key={row.id} className="lesson-attendance__line">
                   <div className="lesson-attendance__person">
                     <strong>{identity}</strong>
-                    {name && name !== identity && <span>{name}</span>}
+                    {detail && detail !== identity && <span>{detail}</span>}
                   </div>
                   <div className="lesson-attendance__entry">
                     <time>{row.enteredAt || "—"}</time>
@@ -202,7 +203,7 @@ export default function LessonAttendancePanel({
                   </div>
                   {canEdit && onRemoveRow && (
                     <button type="button" className="admin-icon-button" onClick={() => onRemoveRow(row.id, row.userId)}
-                      disabled={isLoading} aria-label={`Usuń wpis ${identity}`} title="Usuń wpis">
+                      disabled={isLoading} aria-label={`Usuń wpis ${account || identity}`} title="Usuń wpis">
                       <FaTrash aria-hidden="true" />
                     </button>
                   )}

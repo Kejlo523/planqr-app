@@ -61,7 +61,7 @@ function request(path, { json, method, headers } = {}) {
     });
 }
 
-async function browserSmoke(api, simulator, password, directory) {
+async function browserSmoke(api, simulator, password, directory, simulatedStudents) {
     const playwright = process.env.PLANQR_TEST_PLAYWRIGHT;
     const executablePath = process.env.PLANQR_TEST_BROWSER;
     if (!playwright || !executablePath) return;
@@ -227,9 +227,14 @@ async function browserSmoke(api, simulator, password, directory) {
         await page.goto(url + '/adminpanel/kantech?=dev');
         await page.getByRole('heading', { name: 'Testy Kantecha' }).waitFor();
         await page.getByLabel('Alias z czytnika').fill('wi_sync77');
-        await page.getByLabel('Nazwa, login lub numer albumu').fill('123987');
+        await page.getByLabel('Login lub numer albumu', { exact: true }).fill('123987');
+        await page.getByLabel('Etykieta w symulacji (opcjonalna)').fill('Podpis kontrolny');
         await page.getByRole('button', { name: 'Zapisz przypisanie' }).click();
-        await page.getByRole('button', { name: 'Edytuj WISYNC_77' }).waitFor();
+        const savedCard = page.getByRole('listitem').filter({ hasText: 'WISYNC_77' });
+        await savedCard.getByText('Etykieta Podpis kontrolny', { exact: true }).waitFor();
+        assert.match(await savedCard.textContent(), /→ s123987/);
+        await page.getByRole('button', { name: 'Edytuj WISYNC_77' }).click();
+        assert.equal(await page.getByLabel('Login lub numer albumu', { exact: true }).inputValue(), 's123987');
         await page.getByLabel('Typ przypisania').selectOption('lecturer');
         await page.getByLabel('Nazwisko w Planie ZUT').fill('Prowadzacy');
         await page.getByRole('button', { name: 'Szukaj w Planie ZUT' }).click();
@@ -320,14 +325,15 @@ async function browserSmoke(api, simulator, password, directory) {
             status: 'open', simulated: true, sessionId: null, title: lessonTitle,
             lessonStart: lessonDate + 'T09:15:00.000Z', lessonEnd: lessonDate + 'T10:45:00.000Z',
             room: 'WI WI1- 313', group: 'L7', lecturerDisplayName: 'Prowadzący Testowy',
-            generatedAt: new Date().toISOString(), students: [], totalPresent: 0,
+            generatedAt: new Date().toISOString(), students: simulatedStudents, totalPresent: simulatedStudents.length,
         } }));
         await page.getByRole('button', { name: /Warsztat danych/ }).click();
         await page.getByRole('button', { name: 'Panel obecności', exact: true }).click();
         const previewList = page.getByRole('dialog', { name: 'Lista obecności' });
         await previewList.getByText('Symulacja Kantecha', { exact: true }).waitFor();
         await previewList.getByText('Lista otwarta', { exact: true }).waitFor();
-        await previewList.getByText('Brak wpisów.', { exact: true }).waitFor();
+        await previewList.locator('.lesson-attendance__person strong').filter({ hasText: /^Marta Świątek$/ }).waitFor();
+        await previewList.getByText('s012345', { exact: true }).waitFor();
         const simulatedFile = page.waitForEvent('download');
         await previewList.getByRole('button', { name: 'Pobierz XLSX' }).click();
         const simulatedDownload = await simulatedFile;
@@ -340,6 +346,9 @@ async function browserSmoke(api, simulator, password, directory) {
         assert.ok(simulatedContent.includes(Buffer.from('WI WI1- 313')));
         assert.ok(simulatedContent.includes(Buffer.from('L7')));
         assert.ok(simulatedContent.includes(Buffer.from('Prowadzący Testowy')));
+        for (const value of ['Marta', 'Świątek', '012345']) {
+            assert.ok(simulatedContent.includes(Buffer.from(value)), 'simulated attendance XLSX ' + value);
+        }
         await page.goto(url + '/adminpanel/kantech?view=readers');
         await page.getByRole('link', { name: 'Ustawienia', exact: true }).click();
         await page.getByRole('heading', { name: 'Ustawienia Kantecha' }).waitFor();
@@ -608,14 +617,22 @@ async function main() {
             lesson_id: upcoming.id, from: upcoming.start, teacher: 'Testowy Prowadzący',
         });
         assert.equal((await simulatePlan('WISYNC_1', '49701'))[0].outcome, 'opened');
-        assert.equal((await simulatePlan('s012345', '49702'))[0].outcome, 'recorded');
+        const studentMapping = await request(dev + '/cards', {
+            headers, json: { alias: 'WISYNC_25', role: 'participant', target: 's012345', name: 'Inna etykieta' },
+        });
+        assert.equal(studentMapping.status, 200);
+        const studentCard = await studentMapping.json();
+        assert.equal(studentCard.login, 's012345');
+        assert.equal(studentCard.album, '012345');
+        assert.equal((await simulatePlan('WISYNC_25', '49702'))[0].outcome, 'recorded');
         const previewList = await (await request(previewUrl, { headers })).json();
         assert.equal(previewList.simulated, true);
         assert.equal(previewList.sessionId, null);
         assert.equal(previewList.lessonStart, upcoming.start);
         assert.equal(previewList.lessonEnd, upcoming.end);
         assert.equal(previewList.status, 'open');
-        assert.deepEqual(previewList.students.map(({ username }) => username), ['s012345']);
+        assert.deepEqual(previewList.students.map(({ username, givenName, surname, albumNumber }) =>
+            [username, givenName, surname, albumNumber]), [['s012345', 'Marta', 'Świątek', '012345']]);
         assert.equal((await request(previewUrl + '&session_id=987654', { headers })).status, 404);
         assert.equal((await request(previewUrl, { headers: root })).status, 404);
         assert.equal((await list(9001)).status, 404);
@@ -756,7 +773,7 @@ async function main() {
         assert.equal((await request(api + '/api/devices/' + tabletId, {
             headers, method: 'PUT', json: { status: 'ACTIVE' },
         })).status, 204);
-        await browserSmoke(api, simulator, ldapPassword, directory);
+        await browserSmoke(api, simulator, ldapPassword, directory, previewList.students);
         await emit('WISYNC_1', at(-25), '49922');
         await waitFor('close chosen lesson through its exit', async () => (await (await list(9003)).json()).status === 'closed');
         const count = await (await request(api + '/status')).json();

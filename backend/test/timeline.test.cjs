@@ -26,6 +26,14 @@ test('campus card email aliases keep explicit bindings and resolve to known logi
     assert.equal(attendanceIdentity('testlecturer@fakezut.edu.pl'), null);
 });
 
+test('a mapped campus student login takes precedence over a stale saved album', () => {
+    const identity = attendanceIdentity('WISYNC_25', {
+        login: 's012345', album: '987654', name: 'Etykieta testowa', scheduleId: null,
+    });
+    assert.equal(identity.login, 's012345');
+    assert.equal(identity.album, '012345');
+});
+
 test('opens at the 30 minute boundary, closes once and retains the first participant tap', () => {
     const result = buildTimeline([
         scan('early', time('09:29:59'), 'lecturer', [lesson]),

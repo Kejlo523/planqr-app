@@ -9,7 +9,7 @@ export function attendanceIdentity(alias: string, card?: AttendanceCard, profile
         const isLecturer = Boolean(card.scheduleId);
         const mappedLogin = normalizeCardLogin(card.login);
         const login = !isLecturer && /^\d+$/.test(mappedLogin) ? 's' + mappedLogin : mappedLogin;
-        const album = card.album ?? (isLecturer ? null : studentLogin.exec(login)?.[1] ?? null);
+        const album = (isLecturer ? null : studentLogin.exec(login)?.[1]) ?? card.album;
         return { ...card, login, album, isLecturer };
     }
     const login = normalizeCardLogin(alias);

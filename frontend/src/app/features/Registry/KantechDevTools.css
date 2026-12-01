@@ -31,4 +31,5 @@
 .kantech-dev__items li { padding: .45rem 0; border-bottom: 1px solid var(--admin-border); overflow-wrap: anywhere; }
 .kantech-dev__items li > strong + span { display: block; font-size: .88rem; line-height: 1.55; }
 .kantech-dev__row { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: .4rem; }
+.kantech-dev__row span > small { display: block; color: var(--admin-text-muted); }
 @container kantech (max-width: 48rem) { .kantech-dev { grid-template-columns: minmax(0, 1fr); } }

@@ -3,7 +3,7 @@ import { auditAction } from '../middlewares/auditMiddleware';
 import { z } from 'zod';
 import { AuthRequest, requireLdapAdmin } from '../middlewares/authMiddleware';
 import { attendanceScanRateLimiter } from '../middlewares/securityMiddleware';
-import { normalizeCardAlias } from '../attendance/cardAlias';
+import { normalizeCardAlias, normalizeCardLogin } from '../attendance/cardAlias';
 import { getSimulation, resetSimulation, simulateScan } from '../attendance/devSimulation';
 import { listKantechDevices } from '../attendance/readerGroups';
 import { getObservedAliases } from '../attendance/monitor';
@@ -60,11 +60,13 @@ kantechDevRoutes.get('/', api(async (req, res) => {
 kantechDevRoutes.post('/cards', auditAction('KANTECH', 'Zapisano przypisanie karty'), api(async (req, res) => {
     const input = mapping.parse(req.body);
     const target = input.role === 'lecturer' ? input.login : input.target;
+    const login = normalizeCardLogin(target);
+    const album = input.role === 'participant' ? /^(?:s)?([0-9]+)$/.exec(login)?.[1] ?? null : null;
     const data = {
         alias: normalizeCardAlias(input.alias),
-        login: target.toLowerCase(),
+        login: album ? 's' + album : login,
         name: input.name ?? target,
-        album: input.role === 'participant' && /^\d+$/.test(target) ? target : null,
+        album,
         scheduleId: input.role === 'lecturer' ? input.scheduleId : null,
     };
     const card = await attendanceDb.attendanceCard.upsert({

@@ -33,6 +33,8 @@ export interface Scan {
     resolution: string;
     rulesVersion?: number;
     attendanceCutoffMinutes?: number;
+    attendanceOpenMinutes?: number;
+    selectedAt?: Date | null;
 }
 
 export interface Member {
@@ -48,18 +50,38 @@ export interface Session {
     key: string;
     lesson: Lesson;
     opener: Scan;
+    openedAt: Date;
     closesAt: Date | null;
     members: Map<string, Member>;
+    ambiguousFrom?: Date;
 }
 
-const OPEN_WINDOW = 30 * 60_000;
+const MINUTE = 60_000;
 const READER_DEBOUNCE = 3_000;
 const SINGLE_READER_CLOSE_DELAY = 60_000;
 
 export const ATTENDANCE_RULES_VERSION = 2;
 export const DEFAULT_ATTENDANCE_CUTOFF_MINUTES = 30;
+export const DEFAULT_ATTENDANCE_OPEN_MINUTES = 15;
 export const attendanceDeadline = (end: string, minutes = DEFAULT_ATTENDANCE_CUTOFF_MINUTES) =>
-    Date.parse(end) - minutes * 60_000;
+    Date.parse(end) - minutes * MINUTE;
+export const isLessonOpenableAt = (lesson: Lesson, at: Date | number, minutes = DEFAULT_ATTENDANCE_OPEN_MINUTES) =>
+    Number(at) >= Date.parse(lesson.start) - minutes * MINUTE && Number(at) < Date.parse(lesson.end);
+export const openableLessons = (lessons: Lesson[], at: Date, minutes = DEFAULT_ATTENDANCE_OPEN_MINUTES) =>
+    lessons.filter((lesson) => isLessonOpenableAt(lesson, at, minutes));
+const normalizeLessonText = (value: string | null | undefined) => (value ?? '').normalize('NFKC')
+    .toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '').replace(/ł/g, 'l').replace(/[^a-z0-9]/g, '');
+export function sameLesson(left: Lesson, right: Lesson) {
+    if (left.key === right.key || (left.id === right.id && left.start === right.start)) return true;
+    const sameOptional = (a: string | null | undefined, b: string | null | undefined) =>
+        !a && !b || Boolean(a && b && normalizeLessonText(a) === normalizeLessonText(b));
+    return Boolean(left.room && right.room) && normalizeLessonText(left.title) !== ''
+        && left.start === right.start && left.end === right.end
+        && normalizeLessonText(left.room) === normalizeLessonText(right.room)
+        && normalizeLessonText(left.title) === normalizeLessonText(right.title)
+        && sameOptional(left.group, right.group)
+        && sameOptional(left.teacherName, right.teacherName);
+}
 export const readerGroupScope = (id: number) => `group:${id}`;
 export const isReaderGroupScope = (scope: string) => scope.startsWith('group:');
 
@@ -69,10 +91,25 @@ export function buildTimeline(scans: Scan[], manualCloses: ReadonlyMap<string, D
     const previousTap = new Map<string, number>();
     let active: Session | undefined;
 
-    for (const scan of scans) {
-        const at = scan.occurredAt.getTime();
+    const events = scans.flatMap((scan) => scan.selectedAt && +scan.selectedAt > +scan.occurredAt
+        ? [
+            { scan, at: +scan.occurredAt, intentOnly: true },
+            { scan, at: +scan.selectedAt, intentOnly: false },
+        ]
+        : [{ scan, at: +scan.occurredAt, intentOnly: false }])
+        .sort((a, b) => a.at - b.at || (a.scan.readerDirection ?? '').localeCompare(b.scan.readerDirection ?? '')
+            || Number(Boolean(b.scan.isLecturer)) - Number(Boolean(a.scan.isLecturer)) || a.scan.id.localeCompare(b.scan.id));
+
+    for (const { scan, at, intentOnly } of events) {
         if (active?.closesAt && at >= active.closesAt.getTime()) {
             active = undefined;
+        }
+        if (intentOnly) {
+            if (active && scan.candidates.some((lesson) => lesson.key !== active!.lesson.key
+                && isLessonOpenableAt(lesson, at, scan.attendanceOpenMinutes))) {
+                active.ambiguousFrom ??= new Date(at);
+            }
+            continue;
         }
         const owner = active?.opener.login === scan.login;
         const currentSession = active?.opener.rulesVersion === ATTENDANCE_RULES_VERSION;
@@ -89,8 +126,58 @@ export function buildTimeline(scans: Scan[], manualCloses: ReadonlyMap<string, D
         const isLecturer = scan.isLecturer ?? Boolean(scan.scheduleId);
         if (active) {
             previousTap.set(tapKey, at);
+            if (isLecturer && scan.resolution === 'pending') {
+                active.ambiguousFrom ??= new Date(at);
+            }
+            if (isLecturer && !owner) {
+                if (scan.candidates.some((lesson) => lesson.key !== active!.lesson.key
+                    && isLessonOpenableAt(lesson, at, scan.attendanceOpenMinutes))) {
+                    active.ambiguousFrom ??= new Date(at);
+                }
+                outcomes.set(scan.id, 'room_in_use');
+                continue;
+            }
+            if (owner) {
+                const hasAnotherEligibleLesson = scan.candidates.some((lesson) => {
+                    const deadline = scan.rulesVersion === ATTENDANCE_RULES_VERSION
+                        ? attendanceDeadline(lesson.end, scan.attendanceCutoffMinutes) : Date.parse(lesson.end);
+                    return lesson.key !== active!.lesson.key
+                        && isLessonOpenableAt(lesson, at, scan.attendanceOpenMinutes)
+                        && at < deadline;
+                });
+                if (hasAnotherEligibleLesson && !scan.selectedKey) {
+                    active.ambiguousFrom ??= new Date(at);
+                    outcomes.set(scan.id, 'choose_lesson');
+                    continue;
+                }
+                if (hasAnotherEligibleLesson && scan.selectedKey !== active.lesson.key) {
+                    active.ambiguousFrom ??= new Date(at);
+                    outcomes.set(scan.id, 'room_in_use');
+                    continue;
+                }
+            }
+            if (!isLecturer && scan.album) {
+                if (scan.resolution === 'pending') {
+                    outcomes.set(scan.id, 'pending');
+                    continue;
+                }
+                const deadline = scan.rulesVersion === ATTENDANCE_RULES_VERSION
+                    ? (lesson: Lesson) => attendanceDeadline(lesson.end, scan.attendanceCutoffMinutes)
+                    : (lesson: Lesson) => Date.parse(lesson.end);
+                const studentLessons = scan.candidates.filter((lesson) =>
+                    isLessonOpenableAt(lesson, scan.occurredAt, scan.attendanceOpenMinutes)
+                    && +scan.occurredAt < deadline(lesson),
+                );
+                if (studentLessons.length !== 1 || !sameLesson(studentLessons[0], active.lesson)) {
+                    outcomes.set(scan.id, studentLessons.length ? 'ambiguous_lesson' : 'no_match');
+                    continue;
+                }
+            } else if (!isLecturer && active.ambiguousFrom && at >= active.ambiguousFrom.getTime()) {
+                outcomes.set(scan.id, 'ambiguous_lesson');
+                continue;
+            }
             const exitReaderId = active.opener.exitReaderId;
-            if (singleReaderClose && at - active.opener.occurredAt.getTime() < SINGLE_READER_CLOSE_DELAY) {
+            if (singleReaderClose && at - active.openedAt.getTime() < SINGLE_READER_CLOSE_DELAY) {
                 outcomes.set(scan.id, 'close_too_soon');
                 continue;
             }
@@ -137,7 +224,7 @@ export function buildTimeline(scans: Scan[], manualCloses: ReadonlyMap<string, D
             ? (end: string) => attendanceDeadline(end, scan.attendanceCutoffMinutes)
             : Date.parse;
         const eligible = scan.candidates.filter((lesson) =>
-            at >= Date.parse(lesson.start) - OPEN_WINDOW && at < endOfAttendance(lesson.end),
+            isLessonOpenableAt(lesson, at, scan.attendanceOpenMinutes) && at < endOfAttendance(lesson.end),
         );
         const lesson = scan.selectedKey
             ? eligible.find(({ key }) => key === scan.selectedKey)
@@ -158,7 +245,7 @@ export function buildTimeline(scans: Scan[], manualCloses: ReadonlyMap<string, D
         const manualEnd = manualCloses.get(key);
         const closesAt = !currentRules && scan.exitReaderId ? null
             : manualEnd && manualEnd < plannedEnd ? manualEnd : plannedEnd;
-        active = { key, lesson, opener: scan, closesAt, members: new Map() };
+        active = { key, lesson, opener: scan, openedAt: new Date(at), closesAt, members: new Map() };
         previousTap.set(tapKey, at);
         sessions.set(key, active);
         outcomes.set(scan.id, 'opened');

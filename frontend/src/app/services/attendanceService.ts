@@ -122,7 +122,9 @@ export interface PendingAttendanceScan {
   id: string;
   room: string;
   occurredAt: string;
-  choices: { key: string; id: string; title: string; start: string; end: string }[];
+  outcome: string;
+  selectedKey: string | null;
+  choices: { key: string; id: string; title: string; group?: string | null; start: string; end: string }[];
 }
 
 export async function fetchPendingAttendance(signal: AbortSignal): Promise<PendingAttendanceScan[]> {
@@ -131,12 +133,15 @@ export async function fetchPendingAttendance(signal: AbortSignal): Promise<Pendi
   return response.json();
 }
 
-export async function chooseAttendanceLesson(scanId: string, key: string) {
+export async function chooseAttendanceLesson(scanId: string, key: string): Promise<{ outcome: string; message: string }> {
   const response = await fetch("/api/attendance/pending/" + encodeURIComponent(scanId) + "/choose", {
     method: "POST", credentials: "include", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ key }),
   });
+  const result = await response.json().catch(() => null);
+  if ((response.ok || response.status === 409) && result && typeof result.outcome === "string") return result;
   if (!response.ok) throw new Error(await getErrorText(response));
+  throw new Error("Nie udało się odczytać wyniku wyboru zajęć.");
 }
 
 export const closeAttendanceSession = async (

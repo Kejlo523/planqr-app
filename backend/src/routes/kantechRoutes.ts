@@ -6,7 +6,7 @@ import { DateTime } from 'luxon';
 import { env } from '../config/env';
 import { getMonitor, incomingReport } from '../attendance/monitor';
 import { captureSettingsInput, readCaptureSettings, updateCaptureSettings } from '../attendance/captureSettings';
-import { attendanceCutoffOptions, attendanceSettingsInput, readAttendanceCutoffMinutes, saveAttendanceCutoffMinutes } from '../attendance/attendanceSettings';
+import { attendanceCutoffOptions, attendanceOpenOptions, attendanceSettingsInput, readAttendanceCutoffMinutes, readAttendanceOpenMinutes, saveAttendanceSettings } from '../attendance/attendanceSettings';
 import { saveReaderReport } from '../attendance/reports';
 import { inventoryReaders, saveInventory } from '../attendance/inventory';
 import { deleteReaderGroup, listKantechDevices, listReaderGroups, readerGroupInput, saveReaderGroup } from '../attendance/readerGroups';
@@ -33,6 +33,8 @@ kantechSettings.get('/', async (_req, res) => {
         res.json({
             attendanceCutoffMinutes: await readAttendanceCutoffMinutes(attendanceDb),
             attendanceCutoffOptions,
+            attendanceOpenMinutes: await readAttendanceOpenMinutes(attendanceDb),
+            attendanceOpenOptions,
             devTools: env.KANTECH_DEV_TOOLS,
         });
     } catch {
@@ -40,16 +42,18 @@ kantechSettings.get('/', async (_req, res) => {
     }
 });
 
-kantechSettings.put('/', auditAction('KANTECH', 'Zmieniono czas zakończenia zapisu obecności',
-    (req) => typeof req.body?.attendanceCutoffMinutes === 'number'
-        ? `${req.body.attendanceCutoffMinutes} min` : undefined), async (req, res) => {
+kantechSettings.put('/', auditAction('KANTECH', 'Zmieniono ustawienia czasu listy obecności', (req) => {
+    const values = [req.body?.attendanceOpenMinutes, req.body?.attendanceCutoffMinutes]
+        .filter((value) => typeof value === 'number');
+    return values.length ? values.map((value) => `${value} min`).join(', ') : undefined;
+}), async (req, res) => {
     const input = attendanceSettingsInput.safeParse(req.body);
     if (!input.success) {
-        res.status(400).json({ message: 'Wybierz liczbę minut od 15 do 75 co 5 minut.' });
+        res.status(400).json({ message: 'Ustaw czas otwarcia od 5 do 60 minut lub czas zakończenia od 15 do 75 minut, co 5 minut.' });
         return;
     }
     try {
-        res.json(await saveAttendanceCutoffMinutes(attendanceDb, input.data.attendanceCutoffMinutes));
+        res.json(await saveAttendanceSettings(attendanceDb, input.data));
     } catch {
         res.status(503).json({ message: 'Nie udało się zapisać ustawień Kantecha.' });
     }

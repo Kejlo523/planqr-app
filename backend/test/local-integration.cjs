@@ -353,10 +353,25 @@ async function browserSmoke(api, simulator, password, directory, simulatedStuden
         await page.getByRole('link', { name: 'Ustawienia', exact: true }).click();
         await page.getByRole('heading', { name: 'Ustawienia Kantecha' }).waitFor();
         const cutoff = page.getByRole('combobox', { name: 'Czas przed końcem zajęć' });
+        const openWindow = page.getByRole('combobox', { name: 'Czas wcześniejszego otwarcia' });
         await cutoff.waitFor();
+        await openWindow.waitFor();
         assert.equal(await cutoff.inputValue(), '30');
+        assert.equal(await openWindow.inputValue(), '15');
+        assert.deepEqual(await openWindow.locator('option').evaluateAll((options) => options.map(({ value }) => Number(value))),
+            Array.from({ length: 12 }, (_, index) => 5 + index * 5));
         assert.deepEqual(await cutoff.locator('option').evaluateAll((options) => options.map(({ value }) => Number(value))),
             Array.from({ length: 13 }, (_, index) => 15 + index * 5));
+        await openWindow.selectOption('20');
+        await page.getByRole('button', { name: 'Zapisz ustawienie' }).click();
+        await page.getByRole('status').getByText('Zapisano ustawienie.').waitFor();
+        await page.reload();
+        await openWindow.waitFor();
+        assert.equal(await openWindow.inputValue(), '20');
+        assert.equal(await cutoff.inputValue(), '30');
+        await openWindow.selectOption('15');
+        await page.getByRole('button', { name: 'Zapisz ustawienie' }).click();
+        await page.getByRole('status').getByText('Zapisano ustawienie.').waitFor();
         await cutoff.selectOption('25');
         await page.getByRole('button', { name: 'Zapisz ustawienie' }).click();
         await page.getByRole('status').getByText('Zapisano ustawienie.').waitFor();
@@ -643,14 +658,18 @@ async function main() {
         console.log('Observation mode, real login, admin-only monitor and worker authentication passed.');
         await Promise.all([stop(server), stop(worker)]);
 
-        const event = (id, start, end, roomNumber = '201') => ({
+        const event = (id, start, end, roomNumber = '201', students) => ({
             teacher: 'test-teacher', id, title: 'Fixture ' + id, room: 'TEST ' + roomNumber,
-            _building_id: 'TEST', _room_number: roomNumber, start: at(start), end: at(end),
+            _building_id: 'TEST', _room_number: roomNumber, start: at(start), end: at(end), students,
         });
         assert.ok((await request(simulator + '/test/schedule', {
-            json: [event(9000, -10_800, -8_100), event(9001, -600, 2_100), event(9002, 300, 2_400, '202'),
+            json: [event(9000, -10_800, -8_100), event(9001, -600, 2_100, '201', ['123456']), event(9002, 300, 2_400, '202'),
                 event(9003, 600, 2_700, '202')],
         })).ok);
+        const studentSchedule = await request(simulator + '/schedule_student.php?number=123456');
+        assert.deepEqual((await studentSchedule.json()).filter((item) => item?.id).map(({ id }) => id), [9001]);
+        const otherStudentSchedule = await request(simulator + '/schedule_student.php?number=654321');
+        assert.deepEqual((await otherStudentSchedule.json()).filter((item) => item?.id).map(({ id }) => id), [9000, 9002, 9003]);
         await request(simulator + '/test/availability', { json: { schedule: false } });
         server = startBackend('attendance');
         worker = launch('dist/attendance/worker.js', buttons.worker);

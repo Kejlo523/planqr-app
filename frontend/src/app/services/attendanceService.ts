@@ -49,6 +49,13 @@ export interface LessonAttendanceList {
   students: LessonAttendanceStudent[];
 }
 
+export interface AttendanceNotification {
+  id: string;
+  outcome: "opened" | "attendance_cutoff";
+  message: string;
+  occurredAt: string;
+}
+
 interface FetchLessonAttendanceListParams {
   lessonId?: string | null;
   doorId?: string | null;
@@ -117,6 +124,24 @@ export const fetchLessonAttendanceList = async ({
 
   return response.json();
 };
+
+export async function fetchAttendanceNotifications(
+  since: string,
+  signal: AbortSignal,
+): Promise<AttendanceNotification[]> {
+  const params = new URLSearchParams({ since });
+  const response = await fetch(`/api/attendance/notifications?${params.toString()}`, {
+    credentials: "include",
+    cache: "no-store",
+    signal,
+  });
+  if (!response.ok) {
+    throw new Error(`Failed to fetch attendance notifications: ${await getErrorText(response)}`);
+  }
+  const notifications: unknown = await response.json();
+  if (!Array.isArray(notifications)) throw new Error("Nieprawidłowy format komunikatów obecności.");
+  return notifications as AttendanceNotification[];
+}
 
 export interface PendingAttendanceScan {
   id: string;

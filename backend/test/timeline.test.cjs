@@ -241,6 +241,25 @@ test('the opener fixes the configured deadline across later taps', () => {
     assert.equal(outcomes.get('deadline'), 'no_session');
 });
 
+test('a lecturer opening attempt is rejected exactly at the configured attendance cutoff', () => {
+    const cutoff = {
+        ...scan('cutoff', time('10:35:00'), 'lecturer', [lesson]),
+        rulesVersion: ATTENDANCE_RULES_VERSION,
+        attendanceCutoffMinutes: 25,
+        attendanceOpenMinutes: 15,
+        resolution: 'attendance_cutoff',
+    };
+    const beforeCutoff = {
+        ...cutoff,
+        id: 'before-cutoff',
+        occurredAt: new Date('2026-11-18T10:34:59.999Z'),
+        resolution: 'matched',
+    };
+
+    assert.equal(buildTimeline([cutoff], new Map()).outcomes.get('cutoff'), 'attendance_cutoff');
+    assert.equal(buildTimeline([beforeCutoff], new Map()).outcomes.get('before-cutoff'), 'opened');
+});
+
 test('paired attendance uses the opening reader, keeps one row and closes only at the assigned exit', () => {
     const tap = (id, at, login, readerId = '49919', readerDirection = 'ENTRY') => ({
         ...scan(id, time(at), login, login === 'lecturer' ? [lesson] : []),

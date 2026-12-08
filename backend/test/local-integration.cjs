@@ -82,6 +82,19 @@ async function browserSmoke(api, simulator, password, directory, simulatedStuden
             window.__APP_CONFIG__ = { ZUT_PLAN_BASE_URL: url };
         }, simulator);
         const page = await context.newPage();
+        let attendanceNotificationPoll = 0;
+        const attendanceNotifications = [{
+            id: 'opened-notification', outcome: 'opened', message: 'Lista obecności została otwarta.',
+            occurredAt: new Date().toISOString(),
+        }, {
+            id: 'cutoff-notification', outcome: 'attendance_cutoff',
+            message: 'Zapis obecności kończy się 25 minut przed końcem zajęć. Nie można już otworzyć listy.',
+            occurredAt: new Date().toISOString(),
+        }];
+        await page.route(/\/api\/attendance\/notifications\?/, (route) => {
+            attendanceNotificationPoll += 1;
+            return route.fulfill({ json: attendanceNotificationPoll === 1 ? [] : attendanceNotifications });
+        });
         await page.goto(url + '/');
         assert.equal(await page.getByLabel('Login uczelniany').getAttribute('placeholder'), null);
         await page.getByLabel('Login uczelniany').fill('pilot-admin@zut.edu.pl');
@@ -92,6 +105,14 @@ async function browserSmoke(api, simulator, password, directory, simulatedStuden
         assert.equal(login.status(), 200);
         assert.equal((await login.json()).login, 'pilot-admin');
         await page.waitForURL(url + '/lecturerPlan');
+        const attendanceToastStack = page.locator('.lecturer-console__toast-stack');
+        await attendanceToastStack.getByText('Lista obecności została otwarta.', { exact: true }).waitFor();
+        await attendanceToastStack.getByText(/Zapis obecności kończy się 25 minut/).waitFor();
+        await page.waitForTimeout(3_100);
+        assert.equal(await attendanceToastStack.getByText('Lista obecności została otwarta.', { exact: true }).count(), 1,
+            'a scan resolved after the first poll is shown once and is not repeated by later polling');
+        assert.equal(await attendanceToastStack.getByText(/Zapis obecności kończy się 25 minut/).count(), 1,
+            'a rejected opening displays the configured cutoff exactly once');
         const search = await context.request.get(url + '/schedule.php?kind=teacher&query=Prowadzacy');
         assert.equal(search.status(), 200);
         assert.equal((await search.json())[0].id, 'test-teacher');

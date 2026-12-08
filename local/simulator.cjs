@@ -83,8 +83,10 @@ const routes = async (request, response) => {
             }
             const teacher = query.get('teacher');
             const room = query.get('room');
+            const number = query.get('number');
             send(response, 200, [[], ...lessons.filter((lesson) => (!teacher || teacher === lesson.teacher)
-                && (!room || room === lesson.room || room === lesson._room_number))]);
+                && (!room || room === lesson.room || room === lesson._room_number)
+                && (!number || !Array.isArray(lesson.students) || lesson.students.map(String).includes(number)))]);
             return;
         }
         if (url.pathname === '/schedule.php') {

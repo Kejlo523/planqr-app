@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { ZutServices } from '../services/ZutServices';
 import { env } from '../config/env';
-import type { Lesson } from './timeline';
+import { DEFAULT_ATTENDANCE_OPEN_MINUTES, openableLessons, type Lesson } from './timeline';
 import { CAMPUS_ZONE, parseCampusTime } from './scheduleTime';
 
 export const normalizeRoom = (value: string) => value.normalize('NFKC').trim().toUpperCase();
@@ -32,11 +32,13 @@ export function scheduleEventId(event: { id?: string | number; start?: string; r
     return parseInt(hash.substring(0, 8), 16) % 2147483647;
 }
 
-async function readLessons(scheduleId: string, at: Date, source?: string, daysAhead = 2): Promise<Lesson[]> {
+async function readLessons(
+    scheduleId: string, at: Date, source?: string, daysAhead = 2, kind: 'worker' | 'student' = 'worker',
+): Promise<Lesson[]> {
     const campusDate = DateTime.fromJSDate(at, { zone: CAMPUS_ZONE });
     const response = await new ZutServices(source).getSchedule(
         scheduleId,
-        'worker',
+        kind,
         campusDate.minus({ days: 1 }).toISODate()!,
         campusDate.plus({ days: daysAhead }).toISODate()!,
     );
@@ -57,18 +59,53 @@ async function readLessons(scheduleId: string, at: Date, source?: string, daysAh
             key, id, title: row.title, group: row.group_name?.trim() || null,
             start: start.toISOString(), end: end.toISOString(),
             room: row.room?.trim() || [row._building_id, row._room_number].filter(Boolean).join(' '),
-            teacherScheduleId: scheduleId,
-            teacherName: row.nazwisko && row.imie ? `${row.nazwisko.trim()} ${row.imie.trim()}` : undefined,
+            teacherScheduleId: kind === 'worker' ? scheduleId : undefined,
+            teacherName: row.nazwisko && row.imie ? `${row.nazwisko.trim()} ${row.imie.trim()}`
+                : row.worker_title?.trim() || undefined,
         });
     }
     return [...matches.values()].sort((a, b) => a.start.localeCompare(b.start) || a.key.localeCompare(b.key));
 }
 
-export async function findLessons(scheduleId: string, at: Date, source = env.ZUT_ATTENDANCE_SCHEDULE_URL): Promise<Lesson[]> {
+export async function findLessons(
+    scheduleId: string, at: Date, source = env.ZUT_ATTENDANCE_SCHEDULE_URL,
+    attendanceOpenMinutes = DEFAULT_ATTENDANCE_OPEN_MINUTES,
+): Promise<Lesson[]> {
     const lessons = await readLessons(scheduleId, at, source);
-    const eligible = lessons.filter((lesson) => +at >= Date.parse(lesson.start) - 30 * 60_000 && +at < Date.parse(lesson.end));
-    const current = eligible.filter((lesson) => Date.parse(lesson.start) <= +at);
-    return current.length ? current : eligible;
+    return openableLessons(lessons, at, attendanceOpenMinutes);
+}
+
+const studentScheduleCache = new Map<string, { expiresAt: number; lessons: Lesson[] }>();
+const pendingStudentSchedules = new Map<string, Promise<Lesson[]>>();
+const STUDENT_SCHEDULE_CACHE_MS = 60_000;
+
+export async function findStudentLessons(
+    album: string, at: Date, source = env.ZUT_SCHEDULE_STUDENT_URL,
+    attendanceOpenMinutes = DEFAULT_ATTENDANCE_OPEN_MINUTES,
+): Promise<Lesson[]> {
+    const date = DateTime.fromJSDate(at, { zone: CAMPUS_ZONE }).toISODate();
+    const cacheKey = `${album.trim()}::${date}`;
+    const cached = studentScheduleCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+        return openableLessons(cached.lessons, at, attendanceOpenMinutes);
+    }
+    let request = pendingStudentSchedules.get(cacheKey);
+    if (!request) {
+        request = readLessons(album, at, source, 2, 'student').then((lessons) => {
+            if (studentScheduleCache.size >= 2_000) {
+                for (const [key, value] of studentScheduleCache) {
+                    if (value.expiresAt <= Date.now()) studentScheduleCache.delete(key);
+                }
+                if (studentScheduleCache.size >= 2_000) {
+                    studentScheduleCache.delete(studentScheduleCache.keys().next().value!);
+                }
+            }
+            studentScheduleCache.set(cacheKey, { expiresAt: Date.now() + STUDENT_SCHEDULE_CACHE_MS, lessons });
+            return lessons;
+        }).finally(() => pendingStudentSchedules.delete(cacheKey));
+        pendingStudentSchedules.set(cacheKey, request);
+    }
+    return openableLessons(await request, at, attendanceOpenMinutes);
 }
 
 export const foldName = (value: string) => value.toLowerCase().normalize('NFKD')
@@ -119,6 +156,7 @@ async function searchLecturerSchedules(url: string, query: string, login: string
 export async function findLecturerLessons(
     login: string, identity: LecturerName, at: Date,
     source = env.ZUT_ATTENDANCE_SCHEDULE_URL ?? env.ZUT_SCHEDULE_STUDENT_URL,
+    attendanceOpenMinutes = DEFAULT_ATTENDANCE_OPEN_MINUTES,
 ) {
     const normalizedLogin = foldName(login);
     const surname = identity?.surname?.trim() || normalizedLogin.slice(1);
@@ -132,7 +170,7 @@ export async function findLecturerLessons(
         }
     }
     const [id] = ids;
-    return ids.size === 1 ? findLessons(id, at, source) : [];
+    return ids.size === 1 ? findLessons(id, at, source, attendanceOpenMinutes) : [];
 }
 
 export async function getTeacherSchedule(scheduleId: string, at: Date) {

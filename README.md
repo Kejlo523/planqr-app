@@ -72,7 +72,9 @@ Jawne przypisania aliasów, np. `WISYNC_5`, mają pierwszeństwo przed automatyc
 
 Odczyt karty z adresem w domenie ZUT jest rozpoznawany po loginie przed `@`. Prowadzący otwiera listę na wejściu. Studenci i pozostali prowadzący mogą dopisać się raz przez dowolny czytnik grupy. Listę zamyka osoba, która ją otworzyła, po odbiciu na wyjściu w tej grupie. Czytnik dwukierunkowy pozwala zamknąć listę po upływie co najmniej 60 sekund od otwarcia. W panelu obecności wyświetlamy login oraz imię i nazwisko z LDAP, gdy profil jest dostępny.
 
-W **Kantech → Ustawienia** administrator LDAP wybiera, ile minut przed końcem zajęć lista zamknie się automatycznie. Dostępne są wartości od 15 do 75 co 5 minut, domyślnie 30. Zmiana dotyczy nowych list. `GET /api/kantech/settings` zwraca aktualną wartość i dostępne opcje. `PUT /api/kantech/settings` zapisuje pole `attendanceCutoffMinutes`.
+Plan studenta jest sprawdzany po numerze albumu. Gdy plan jednoznacznie wskazuje aktywne zajęcia, odbicie trafia na ich listę. Gdy wskazuje inne lub kilka możliwych zajęć, odbicie pozostaje zapisane jako nierozstrzygnięte zamiast trafiać do aktywnej listy. Niedostępność planu wstrzymuje rozstrzygnięcie i uruchamia ponowną próbę.
+
+W **Kantech → Ustawienia** administrator LDAP ustawia, ile minut przed rozpoczęciem zajęć można najwcześniej otworzyć listę (domyślnie 15; zakres 5–60 co 5 minut) oraz ile minut przed końcem automatycznie kończy się zapis obecności (domyślnie 30; zakres 15–75 co 5 minut). Są to niezależne ustawienia, a zmiany dotyczą nowych list. `GET /api/kantech/settings` zwraca obie wartości i ich opcje. `PUT /api/kantech/settings` przyjmuje `attendanceOpenMinutes` oraz `attendanceCutoffMinutes`.
 
 Wartości z `KANTECH_DOOR_IDS` służą do jednorazowego importu czytników do podglądu odbić, jeśli baza nie ma jeszcze zapisanych czytników.
 

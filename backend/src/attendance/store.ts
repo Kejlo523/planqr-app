@@ -1,8 +1,9 @@
 import { AttendanceScan, KantechEvent, Prisma, PrismaClient } from '@prisma/client';
 import { env } from '../config/env';
-import { findLecturerLessons, findLessons } from './schedule';
-import { ATTENDANCE_RULES_VERSION, DEFAULT_ATTENDANCE_CUTOFF_MINUTES, attendanceDeadline, buildTimeline, Lesson, lessonSchema, readerGroupScope } from './timeline';
-import { readAttendanceCutoffMinutes } from './attendanceSettings';
+import { findLecturerLessons, findLessons, findStudentLessons } from './schedule';
+import { ATTENDANCE_RULES_VERSION, DEFAULT_ATTENDANCE_CUTOFF_MINUTES, DEFAULT_ATTENDANCE_OPEN_MINUTES, attendanceDeadline, buildTimeline, Lesson, lessonSchema, readerGroupScope } from './timeline';
+import { readAttendanceCutoffMinutes, readAttendanceOpenMinutes } from './attendanceSettings';
+import { shouldRemoveProjectedMember } from './attendanceMemberProjection';
 import { cardAliasKeys, normalizeCardLogin } from './cardAlias';
 import { attendanceIdentity } from './identity';
 
@@ -35,6 +36,9 @@ export async function projectRoom(tx: Prisma.TransactionClient, roomKey: string)
     const { sessions, outcomes } = buildTimeline(
         scans.map((scan) => ({ ...scan, candidates: readCandidates(scan) })), manualCloses,
     );
+    // Keep an older saved attendance while a new schedule lookup is pending or cannot resolve it.
+    const retainedLogins = new Set(scans.filter((scan) => scan.album && outcomes.get(scan.id) !== 'recorded')
+        .map(({ login }) => login));
     for (const scan of scans) {
         const outcome = outcomes.get(scan.id)!;
         if (outcome !== scan.outcome) {
@@ -57,7 +61,7 @@ export async function projectRoom(tx: Prisma.TransactionClient, roomKey: string)
             ownerLogin: opener.login, ownerName: lesson.teacherName || opener.name,
             roomKey, readerId: opener.readerId, roomLabel: lesson.room || opener.roomLabel,
             exitReaderId: opener.exitReaderId ?? null,
-            openedAt: opener.occurredAt, closesAt: session.closesAt, voided: false,
+            openedAt: session.openedAt, closesAt: session.closesAt, voided: false,
         };
         const stored = previous && !previous.voided
             && previous.openedAt.getTime() === data.openedAt.getTime()
@@ -73,8 +77,10 @@ export async function projectRoom(tx: Prisma.TransactionClient, roomKey: string)
                 ? await tx.attendanceSession.update({ where: { id: previous.id }, data })
                 : await tx.attendanceSession.create({ data: { ...data, key: session.key } });
 
+        const projectedLogins = new Set(session.members.keys());
         const removed = previous?.members
-            .filter((member) => !member.manual && !member.removed && !session.members.has(member.login))
+            .filter((member) => shouldRemoveProjectedMember(member.login, member.manual, member.removed,
+                projectedLogins, retainedLogins))
             .map(({ id }) => id) ?? [];
         if (removed.length) await tx.attendanceMember.deleteMany({ where: { id: { in: removed } } });
 
@@ -105,6 +111,8 @@ async function ingestScans(tx: Prisma.TransactionClient, readerId: string, event
         event.captureMode === 'attendance' && event.occurredAt && event.granted ? [+event.occurredAt] : []);
     const attendanceCutoffMinutes = groupScope && reader?.direction === 'ENTRY' && attendanceTimes.length
         ? await readAttendanceCutoffMinutes(tx) : DEFAULT_ATTENDANCE_CUTOFF_MINUTES;
+    const attendanceOpenMinutes = groupScope && reader?.direction === 'ENTRY' && attendanceTimes.length
+        ? await readAttendanceOpenMinutes(tx) : DEFAULT_ATTENDANCE_OPEN_MINUTES;
     // Old lists can still receive taps in their original scope until they close.
     const legacySessions = !groupScope && entry?.direction && attendanceTimes.length
         ? await tx.attendanceSession.findMany({
@@ -135,7 +143,8 @@ async function ingestScans(tx: Prisma.TransactionClient, readerId: string, event
                     occurredAt >= openedAt && (!closesAt || occurredAt < closesAt))?.roomKey;
                 outcome = 'reader_without_group';
                 if (roomKey && reader.direction && entry) {
-                    const canOpen = Boolean(groupScope) && card.isLecturer && reader.direction === 'ENTRY';
+                    const canResolve = Boolean(groupScope) && reader.direction === 'ENTRY'
+                        && (card.isLecturer || Boolean(card.album));
                     outcome = 'received';
                     data.push({
                         id: event.id, readerId, roomKey, buildingId: entry.buildingId, roomNumber: entry.roomNumber,
@@ -143,8 +152,9 @@ async function ingestScans(tx: Prisma.TransactionClient, readerId: string, event
                         readerDirection: reader.direction, exitReaderId, isLecturer: card.isLecturer,
                         rulesVersion: ATTENDANCE_RULES_VERSION,
                         attendanceCutoffMinutes,
+                        attendanceOpenMinutes,
                         scheduleId: card.scheduleId, occurredAt, receivedAt: event.receivedAt,
-                        resolution: canOpen ? 'pending' : 'none', retryAt: canOpen ? new Date() : null,
+                        resolution: canResolve ? 'pending' : 'none', retryAt: canResolve ? new Date() : null,
                     });
                 }
             }
@@ -215,11 +225,15 @@ export async function resolvePendingScans() {
     for (const scan of scans) {
         let candidates: Lesson[];
         try {
-            candidates = scan.scheduleId
-                ? await findLessons(scan.scheduleId, scan.occurredAt)
-                : await findLecturerLessons(scan.login, await attendanceDb.ldapUser.findUnique({
-                    where: { username: scan.login }, select: { givenName: true, surname: true },
-                }), scan.occurredAt);
+            candidates = scan.isLecturer || scan.scheduleId
+                ? scan.scheduleId
+                    ? await findLessons(scan.scheduleId, scan.occurredAt, undefined, scan.attendanceOpenMinutes)
+                    : await findLecturerLessons(scan.login, await attendanceDb.ldapUser.findUnique({
+                        where: { username: scan.login }, select: { givenName: true, surname: true },
+                    }), scan.occurredAt, undefined, scan.attendanceOpenMinutes)
+                : scan.album
+                    ? await findStudentLessons(scan.album, scan.occurredAt, undefined, scan.attendanceOpenMinutes)
+                    : [];
         } catch {
             await attendanceDb.attendanceScan.updateMany({
                 where: { id: scan.id, resolution: 'pending' },
@@ -230,8 +244,11 @@ export async function resolvePendingScans() {
         const eligible = scan.rulesVersion === ATTENDANCE_RULES_VERSION
             ? candidates.filter(({ end }) => +scan.occurredAt < attendanceDeadline(end, scan.attendanceCutoffMinutes))
             : candidates;
-        const resolution = eligible.length > 1 ? 'choose_lesson' : eligible.length ? 'matched'
-            : candidates.length ? 'attendance_cutoff' : 'no_match';
+        const isLecturer = scan.isLecturer ?? Boolean(scan.scheduleId);
+        const resolution = isLecturer
+            ? eligible.length > 1 ? 'choose_lesson' : eligible.length ? 'matched'
+                : candidates.length ? 'attendance_cutoff' : 'no_match'
+            : eligible.length ? 'matched' : 'no_match';
         await attendanceDb.$transaction(async (tx) => {
             await lockRoom(tx, scan.roomKey);
             const updated = await tx.attendanceScan.updateMany({

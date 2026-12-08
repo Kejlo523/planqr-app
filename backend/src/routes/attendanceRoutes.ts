@@ -8,6 +8,7 @@ import { CAMPUS_ZONE } from '../attendance/scheduleTime';
 import { getSimulationAttendance } from '../attendance/devSimulation';
 import { env } from '../config/env';
 import { isReaderGroupScope } from '../attendance/timeline';
+import { attendanceChoiceResult } from '../attendance/attendanceChoiceResult';
 import { LdapDirectoryService } from '../services/ldapDirectoryService';
 import { findCachedLdapUsersByUsername, upsertCachedLdapUser } from '../services/ldapUserCacheService';
 import {
@@ -222,12 +223,16 @@ router.get('/list', handle(async (req, res) => {
 
 router.get('/pending', handle(async (req, res) => {
     const scans = await attendanceDb.attendanceScan.findMany({
-        where: { login: owner(req).ownerLogin, outcome: 'choose_lesson' },
+        where: { login: owner(req).ownerLogin, OR: [
+            { outcome: 'choose_lesson' },
+            { outcome: 'room_in_use', selectedKey: { not: null } },
+        ] },
         orderBy: { occurredAt: 'desc' },
         take: 25,
     });
     res.json(scans.map((scan) => ({
-        id: scan.id, room: scan.roomLabel, occurredAt: scan.occurredAt, choices: readCandidates(scan),
+        id: scan.id, room: scan.roomLabel, occurredAt: scan.occurredAt, outcome: scan.outcome,
+        selectedKey: scan.selectedKey, choices: readCandidates(scan),
     })));
 }));
 
@@ -239,15 +244,21 @@ router.post('/pending/:id/choose', auditAction('ATTENDANCE', 'Wybrano zajęcia d
         if (!found) throw new RequestError(404, 'Pending scan not found');
         await lockRoom(tx, found.roomKey);
         const scan = await tx.attendanceScan.findFirst({ where });
-        if (scan?.selectedKey === key) return;
-        if (!scan || scan.outcome !== 'choose_lesson') throw new RequestError(409, 'Scan already resolved');
+        if (!scan || !['choose_lesson', 'room_in_use'].includes(scan.outcome)) {
+            throw new RequestError(409, 'Scan already resolved');
+        }
         if (!readCandidates(scan).some((lesson) => lesson.key === key)) {
             throw new RequestError(400, 'Lesson is not a candidate for this scan');
         }
-        await tx.attendanceScan.update({ where: { id: scan.id }, data: { selectedKey: key } });
+        const selectedAt = new Date(Math.max(Date.now(), scan.occurredAt.getTime() + 1));
+        await tx.attendanceScan.update({ where: { id: scan.id }, data: { selectedKey: key, selectedAt } });
         await projectRoom(tx, scan.roomKey);
+        const result = await tx.attendanceScan.findUniqueOrThrow({ where: { id: scan.id }, select: { outcome: true } });
+        res.locals.attendanceChoiceOutcome = result.outcome;
     }, { timeout: 20_000 });
-    res.sendStatus(204);
+    const outcome = String(res.locals.attendanceChoiceOutcome ?? 'no_match');
+    const result = attendanceChoiceResult(outcome);
+    res.status(result.status).json(result.body);
 }));
 
 router.post('/sessions/:id/close', auditAction('ATTENDANCE', 'Zamknięto listę obecności'), handle(async (req, res) => {

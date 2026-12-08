@@ -292,6 +292,7 @@ model KantechCaptureSettings {
 model KantechAttendanceSettings {
   id                      Int @id
   attendanceCutoffMinutes Int @default(30)
+  attendanceOpenMinutes   Int @default(15)
 }
 
 model KantechEvent {
@@ -363,11 +364,13 @@ model AttendanceScan {
   receivedAt     DateTime @default(now()) @db.Timestamptz(3)
   candidates     Json?
   selectedKey    String?
+  selectedAt     DateTime? @db.Timestamptz(3)
   retryAt        DateTime? @db.Timestamptz(3)
   resolution     String   @default("none")
   outcome        String   @default("received")
   rulesVersion   Int      @default(1)
   attendanceCutoffMinutes Int @default(30)
+  attendanceOpenMinutes   Int @default(30)
 
   @@index([roomKey, occurredAt, id])
   @@index([resolution, retryAt])

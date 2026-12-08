@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const { createServer } = require('node:http');
-const { ATTENDANCE_RULES_VERSION, buildTimeline } = require('../dist/attendance/timeline');
+const { ATTENDANCE_RULES_VERSION, buildTimeline, isLessonOpenableAt, openableLessons, sameLesson } = require('../dist/attendance/timeline');
 const { parseReaderSnapshot, parseSmartServiceDoors, parseSmartServiceDoorState, SmartService } = require('../dist/attendance/smartService');
 const { parseCampusTime } = require('../dist/attendance/scheduleTime');
 const { cardAliasKeys, normalizeCardAlias, normalizeCardLogin } = require('../dist/attendance/cardAlias');
@@ -34,24 +34,181 @@ test('a mapped campus student login takes precedence over a stale saved album', 
     assert.equal(identity.album, '012345');
 });
 
-test('opens at the 30 minute boundary, closes once and retains the first participant tap', () => {
+test('opens at the configured 15 minute boundary, closes once and retains the first participant tap', () => {
     const result = buildTimeline([
-        scan('early', time('09:29:59'), 'lecturer', [lesson]),
-        scan('open', time('09:30:00'), 'lecturer', [lesson]),
-        scan('one', time('09:30:10'), 'guest'),
-        scan('two', time('09:30:15'), 'guest'),
-        scan('close', time('09:31:00'), 'lecturer', [lesson]),
-        scan('extra', time('09:31:10'), 'lecturer', [lesson]),
-        scan('late-outside', time('09:31:15'), 'outsider'),
+        scan('early', time('09:44:59'), 'lecturer', [lesson]),
+        scan('open', time('09:45:00'), 'lecturer', [lesson]),
+        scan('one', time('09:45:10'), 'guest'),
+        scan('two', time('09:45:15'), 'guest'),
+        scan('close', time('09:46:00'), 'lecturer', [lesson]),
+        scan('extra', time('09:46:10'), 'lecturer', [lesson]),
+        scan('late-outside', time('09:46:15'), 'outsider'),
     ], new Map());
     assert.equal(result.sessions.size, 1);
     const session = [...result.sessions.values()][0];
-    assert.equal(session.closesAt.toISOString(), time('09:31:00'));
-    assert.equal(session.members.get('guest').firstAt.toISOString(), time('09:30:10'));
+    assert.equal(session.closesAt.toISOString(), time('09:46:00'));
+    assert.equal(session.members.get('guest').firstAt.toISOString(), time('09:45:10'));
     assert.equal(session.members.get('guest').count, 2);
     assert.equal(result.outcomes.get('early'), 'no_match');
     assert.equal(result.outcomes.get('extra'), 'already_closed');
     assert.equal(result.outcomes.get('late-outside'), 'no_session');
+});
+
+test('uses the configured opening window and includes both lessons when their windows overlap', () => {
+    const previous = { ...lesson, key: 'previous', start: time('10:00:00'), end: time('11:30:00') };
+    const next = { ...lesson, key: 'next', id: '43', start: time('11:00:00'), end: time('12:30:00') };
+    assert.equal(isLessonOpenableAt(next, new Date(time('10:44:59')), 15), false);
+    assert.equal(isLessonOpenableAt(next, new Date(time('10:45:00')), 15), true);
+    assert.equal(isLessonOpenableAt(next, new Date(time('10:30:00')), 30), true);
+    assert.equal(isLessonOpenableAt(next, new Date(time('10:29:59')), 30), false);
+    assert.deepEqual(openableLessons([previous, next], new Date(time('10:45:00')), 15).map(({ key }) => key),
+        ['previous', 'next']);
+
+    const overlapping = scan('overlap', time('10:45:00'), 'lecturer', [previous, next]);
+    overlapping.rulesVersion = ATTENDANCE_RULES_VERSION;
+    overlapping.attendanceCutoffMinutes = 15;
+    overlapping.attendanceOpenMinutes = 30;
+    const pending = buildTimeline([overlapping], new Map());
+    assert.equal(pending.outcomes.get('overlap'), 'choose_lesson');
+
+    const selected = buildTimeline([{ ...overlapping, id: 'selected', selectedKey: 'next' }], new Map());
+    assert.equal([...selected.sessions.values()][0].lesson.key, 'next');
+});
+
+test('does not add a different lecturer to an active attendance list in the same room', () => {
+    const otherLesson = { ...lesson, key: 'other', id: '43' };
+    const owner = { ...scan('owner', start, 'lecturer', [lesson]), rulesVersion: ATTENDANCE_RULES_VERSION };
+    const otherLecturer = { ...scan('other-lecturer', time('10:00:10'), 'lecturer-two', [otherLesson]),
+        scheduleId: '456', rulesVersion: ATTENDANCE_RULES_VERSION };
+    const { sessions, outcomes } = buildTimeline([owner, otherLecturer], new Map());
+    assert.equal(sessions.size, 1);
+    assert.equal(outcomes.get('other-lecturer'), 'room_in_use');
+    assert.equal([...sessions.values()][0].members.has('lecturer-two'), false);
+});
+
+test('asks the same lecturer to choose between an active class and the next openable class', () => {
+    const previous = { ...lesson, key: 'previous', start: time('10:00:00'), end: time('11:30:00') };
+    const next = { ...lesson, key: 'next', id: '43', start: time('11:00:00'), end: time('12:30:00') };
+    const first = { ...scan('first', time('10:00:00'), 'lecturer', [previous]),
+        rulesVersion: ATTENDANCE_RULES_VERSION, attendanceCutoffMinutes: 15, attendanceOpenMinutes: 30 };
+    const second = { ...scan('second', time('10:45:00'), 'lecturer', [previous, next]),
+        rulesVersion: ATTENDANCE_RULES_VERSION, attendanceCutoffMinutes: 15, attendanceOpenMinutes: 30 };
+    const pending = buildTimeline([first, second], new Map());
+    assert.equal(pending.outcomes.get('second'), 'choose_lesson');
+    assert.equal([...pending.sessions.values()][0].lesson.key, 'previous');
+
+    const selectedNext = buildTimeline([first, { ...second, selectedKey: 'next' }], new Map());
+    assert.equal(selectedNext.outcomes.get('second'), 'room_in_use');
+    assert.equal(selectedNext.sessions.size, 1);
+});
+
+test('buffers student taps after a competing lesson attempt and preserves earlier valid attendance', () => {
+    const previous = { ...lesson, key: 'previous', start: time('10:00:00'), end: time('11:30:00') };
+    const next = { ...lesson, key: 'next', id: '43', start: time('11:00:00'), end: time('12:30:00') };
+    const opener = { ...scan('first', time('10:00:00'), 'lecturer', [previous]),
+        rulesVersion: ATTENDANCE_RULES_VERSION, attendanceCutoffMinutes: 15, attendanceOpenMinutes: 30 };
+    const priorStudent = scan('prior-student', time('10:44:59'), 'student-before-conflict');
+    const competingOpen = { ...scan('second', time('10:45:00'), 'lecturer', [previous, next]),
+        rulesVersion: ATTENDANCE_RULES_VERSION, attendanceCutoffMinutes: 15, attendanceOpenMinutes: 30 };
+    const uncertainStudent = scan('uncertain-student', time('10:45:01'), 'student-during-conflict');
+    const { sessions, outcomes } = buildTimeline([opener, priorStudent, competingOpen, uncertainStudent], new Map());
+    const previousSession = [...sessions.values()][0];
+    assert.equal(outcomes.get('second'), 'choose_lesson');
+    assert.equal(outcomes.get('prior-student'), 'recorded');
+    assert.equal(outcomes.get('uncertain-student'), 'ambiguous_lesson');
+    assert.equal(previousSession.members.has('student-before-conflict'), true);
+    assert.equal(previousSession.members.has('student-during-conflict'), false);
+});
+
+test('buffers students when another lecturer requests an overlapping lesson in the same room', () => {
+    const previous = { ...lesson, key: 'previous', start: time('10:00:00'), end: time('11:30:00') };
+    const next = { ...lesson, key: 'next', id: '43', start: time('11:00:00'), end: time('12:30:00') };
+    const opener = { ...scan('first', time('10:00:00'), 'lecturer', [previous]),
+        rulesVersion: ATTENDANCE_RULES_VERSION, attendanceCutoffMinutes: 15, attendanceOpenMinutes: 30 };
+    const otherLecturer = { ...scan('other-lecturer', time('10:45:00'), 'lecturer-two', [next]),
+        scheduleId: '456', rulesVersion: ATTENDANCE_RULES_VERSION, attendanceOpenMinutes: 30 };
+    const student = scan('student', time('10:45:01'), 'student');
+    const { sessions, outcomes } = buildTimeline([opener, otherLecturer, student], new Map());
+    assert.equal(outcomes.get('other-lecturer'), 'room_in_use');
+    assert.equal(outcomes.get('student'), 'ambiguous_lesson');
+    assert.equal([...sessions.values()][0].members.has('student'), false);
+});
+
+test('student timetable detects the next lesson before another lecturer tries to open it', () => {
+    const previous = { ...lesson, key: 'previous', start: time('10:00:00'), end: time('11:30:00'),
+        room: 'WI WI2-201', teacherScheduleId: '123', group: 'A' };
+    const next = { ...lesson, key: 'next', id: '43', start: time('11:00:00'), end: time('12:30:00'),
+        room: 'WI WI2-201', teacherScheduleId: '123', group: 'B' };
+    const opener = { ...scan('first', time('10:00:00'), 'lecturer', [previous]),
+        rulesVersion: ATTENDANCE_RULES_VERSION, attendanceCutoffMinutes: 15, attendanceOpenMinutes: 30 };
+    const previousAttendee = { ...scan('previous-attendee', time('10:45:01'), 's123456', [previous]),
+        album: '123456', resolution: 'matched', rulesVersion: ATTENDANCE_RULES_VERSION,
+        attendanceCutoffMinutes: 15, attendanceOpenMinutes: 30 };
+    const nextAttendee = { ...scan('next-attendee', time('10:45:02'), 's654321', [next]),
+        album: '654321', resolution: 'matched', rulesVersion: ATTENDANCE_RULES_VERSION,
+        attendanceCutoffMinutes: 15, attendanceOpenMinutes: 30 };
+    const { sessions, outcomes } = buildTimeline([opener, previousAttendee, nextAttendee], new Map());
+    const previousSession = [...sessions.values()][0];
+    assert.equal(outcomes.get('previous-attendee'), 'recorded');
+    assert.equal(outcomes.get('next-attendee'), 'ambiguous_lesson');
+    assert.equal(previousSession.members.has('s123456'), true);
+    assert.equal(previousSession.members.has('s654321'), false);
+    assert.equal(sameLesson(previous, { ...previous, id: 'other', key: 'other' }), true);
+    assert.equal(sameLesson(previous, next), false);
+});
+
+test('keeps an enrolled student unresolved while their timetable request is pending', () => {
+    const opener = { ...scan('first', time('10:00:00'), 'lecturer', [lesson]),
+        rulesVersion: ATTENDANCE_RULES_VERSION, attendanceCutoffMinutes: 15 };
+    const student = { ...scan('student', time('10:00:10'), 's123456'), album: '123456', resolution: 'pending' };
+    const { sessions, outcomes } = buildTimeline([opener, student], new Map());
+    assert.equal(outcomes.get('student'), 'pending');
+    assert.equal([...sessions.values()][0].members.has('s123456'), false);
+});
+
+test('temporarily buffers students while a lecturer scan is unresolved and releases them if no conflict exists', () => {
+    const previous = { ...lesson, key: 'previous', start: time('10:00:00'), end: time('11:30:00') };
+    const opener = { ...scan('first', time('10:00:00'), 'lecturer', [previous]),
+        rulesVersion: ATTENDANCE_RULES_VERSION, attendanceCutoffMinutes: 15 };
+    const unresolved = { ...scan('second', time('10:45:00'), 'lecturer', []), resolution: 'pending',
+        rulesVersion: ATTENDANCE_RULES_VERSION };
+    const student = scan('student', time('10:45:01'), 'student');
+    const held = buildTimeline([opener, unresolved, student], new Map());
+    assert.equal(held.outcomes.get('student'), 'ambiguous_lesson');
+
+    const resolvedWithoutConflict = buildTimeline([
+        opener, { ...unresolved, resolution: 'no_match' }, student,
+    ], new Map());
+    assert.equal(resolvedWithoutConflict.outcomes.get('student'), 'recorded');
+    assert.equal([...resolvedWithoutConflict.sessions.values()][0].members.has('student'), true);
+});
+
+test('retries a conflicted lesson choice at the time of the retry and opens it after the old list closes', () => {
+    const previous = { ...lesson, key: 'previous', start: time('10:00:00'), end: time('11:30:00') };
+    const next = { ...lesson, key: 'next', id: '43', start: time('11:00:00'), end: time('12:30:00') };
+    const opener = { ...scan('first', time('10:00:00'), 'lecturer', [previous]),
+        rulesVersion: ATTENDANCE_RULES_VERSION, attendanceCutoffMinutes: 15, attendanceOpenMinutes: 30 };
+    const attempted = { ...scan('second', time('10:45:00'), 'lecturer', [previous, next], 'next'),
+        rulesVersion: ATTENDANCE_RULES_VERSION, attendanceCutoffMinutes: 15, attendanceOpenMinutes: 30,
+        selectedAt: new Date(time('11:20:00')) };
+    const { sessions, outcomes } = buildTimeline([opener, attempted], new Map());
+    assert.equal(outcomes.get('second'), 'opened');
+    const nextSession = [...sessions.values()].find(({ lesson: item }) => item.key === 'next');
+    assert.equal(nextSession.openedAt.toISOString(), time('11:20:00'));
+    assert.equal(sessions.size, 2);
+});
+
+test('opens a same lecturer next lesson in the same room after the previous attendance cutoff', () => {
+    const previous = { ...lesson, key: 'previous', id: '42', start: time('10:00:00'), end: time('11:00:00') };
+    const next = { ...lesson, key: 'next', id: '43', start: time('11:00:00'), end: time('12:00:00') };
+    const first = { ...scan('first', time('10:00:00'), 'lecturer', [previous]),
+        rulesVersion: ATTENDANCE_RULES_VERSION, attendanceCutoffMinutes: 15, attendanceOpenMinutes: 15 };
+    const second = { ...scan('second', time('10:45:00'), 'lecturer', [previous, next]),
+        rulesVersion: ATTENDANCE_RULES_VERSION, attendanceCutoffMinutes: 15, attendanceOpenMinutes: 15 };
+    const { sessions, outcomes } = buildTimeline([first, second], new Map());
+    assert.equal(sessions.size, 2);
+    assert.equal(outcomes.get('second'), 'opened');
+    assert.deepEqual([...sessions.values()].map(({ lesson: item }) => item.key), ['previous', 'next']);
 });
 
 test('an ambiguous lesson starts only after a choice and recomputes buffered participants', () => {

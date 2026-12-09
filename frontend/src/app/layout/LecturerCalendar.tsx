@@ -38,6 +38,7 @@ import {
 import {
   addAttendanceSessionUser,
   closeAttendanceSession,
+  fetchAttendanceNotifications,
   fetchLessonAttendanceList,
   removeAttendanceSessionUser,
   sendAttendanceSession,
@@ -424,6 +425,7 @@ export default function LecturerCalendar() {
   const calendarResizeFrameRef = useRef<number | null>(null);
   const toastIdRef = useRef(0);
   const toastTimeoutRef = useRef(new Map<number, number>());
+  const seenAttendanceNotificationIdsRef = useRef(new Set<string>());
 
   const [session, setSession] = useState<SessionInfo | null>(null);
   const [isSessionReady, setSessionReady] = useState(false);
@@ -546,6 +548,8 @@ export default function LecturerCalendar() {
 
     toastTimeoutRef.current.set(nextToastId, timeoutId);
   };
+  const pushToastRef = useRef(pushToast);
+  pushToastRef.current = pushToast;
 
   const loadMessagesForLesson = async (lessonId: string) => {
     const requestId = messageRequestIdRef.current + 1;
@@ -585,6 +589,48 @@ export default function LecturerCalendar() {
       activeTimeouts.clear();
     };
   }, []);
+
+  useEffect(() => {
+    if (!isSessionReady || !session || isAdminPreviewMode || !actualLogin) return;
+
+    const controller = new AbortController();
+    const since = new Date(Date.now() - 5_000).toISOString();
+    let active = true;
+    let requestInFlight = false;
+
+    const refreshAttendanceNotifications = async () => {
+      if (requestInFlight) return;
+      requestInFlight = true;
+      try {
+        const notifications = await fetchAttendanceNotifications(since, controller.signal);
+        if (!active) return;
+        for (const notification of notifications) {
+          if (seenAttendanceNotificationIdsRef.current.has(notification.id)) continue;
+          seenAttendanceNotificationIdsRef.current.add(notification.id);
+          if (seenAttendanceNotificationIdsRef.current.size > 200) {
+            const oldest = seenAttendanceNotificationIdsRef.current.values().next().value;
+            if (oldest) seenAttendanceNotificationIdsRef.current.delete(oldest);
+          }
+          pushToastRef.current(
+            notification.message,
+            notification.outcome === "opened" ? "success" : "warning",
+          );
+        }
+      } catch (error) {
+        if (!controller.signal.aborted) console.error("Error fetching attendance notifications:", error);
+      } finally {
+        requestInFlight = false;
+      }
+    };
+
+    void refreshAttendanceNotifications();
+    const intervalId = window.setInterval(() => void refreshAttendanceNotifications(), 3_000);
+    return () => {
+      active = false;
+      controller.abort();
+      window.clearInterval(intervalId);
+    };
+  }, [actualLogin, isAdminPreviewMode, isSessionReady, session]);
 
   useEffect(() => {
     const shouldLockScroll = isDockedLayout;

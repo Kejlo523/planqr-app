@@ -9,6 +9,7 @@ import { getSimulationAttendance } from '../attendance/devSimulation';
 import { env } from '../config/env';
 import { isReaderGroupScope } from '../attendance/timeline';
 import { attendanceChoiceResult } from '../attendance/attendanceChoiceResult';
+import { attendanceNotification } from '../attendance/attendanceNotification';
 import { LdapDirectoryService } from '../services/ldapDirectoryService';
 import { findCachedLdapUsersByUsername, upsertCachedLdapUser } from '../services/ldapUserCacheService';
 import {
@@ -172,6 +173,27 @@ router.get('/', handle(async (req, res) => {
         take: 500,
     });
     res.json({ sessions: sessions.map((session) => sessionView({ ...session, members: [] })) });
+}));
+
+router.get('/notifications', handle(async (req, res) => {
+    const sinceInput = req.query.since === undefined
+        ? new Date(Date.now() - 10 * 60_000)
+        : new Date(z.string().datetime({ offset: true }).parse(req.query.since));
+    const scans = await attendanceDb.attendanceScan.findMany({
+        where: {
+            login: owner(req).ownerLogin,
+            isLecturer: true,
+            receivedAt: { gte: sinceInput },
+            outcome: { in: ['opened', 'attendance_cutoff'] },
+        },
+        select: { id: true, outcome: true, attendanceCutoffMinutes: true, occurredAt: true },
+        orderBy: [{ receivedAt: 'desc' }, { id: 'desc' }],
+        take: 100,
+    });
+    res.json(scans.flatMap((scan) => {
+        const notification = attendanceNotification(scan);
+        return notification ? [{ ...notification, occurredAt: scan.occurredAt.toISOString() }] : [];
+    }).reverse());
 }));
 
 router.get('/list', handle(async (req, res) => {

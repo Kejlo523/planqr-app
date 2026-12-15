@@ -21,8 +21,7 @@ import {
 import { findLecturerLessons, findLessons, foldName } from '../attendance/schedule';
 import { attendanceChoiceResult } from '../attendance/attendanceChoiceResult';
 import { attendanceNotification } from '../attendance/attendanceNotification';
-import { LdapDirectoryService } from '../services/ldapDirectoryService';
-import { findCachedLdapUsersByUsername, upsertCachedLdapUser } from '../services/ldapUserCacheService';
+import { findLdapProfiles, type LdapProfile as MemberProfile } from '../services/ldapProfileLookup';
 import {
     attendanceDb, lessonsAvailableInRoom, lockLecturerAttendance, lockReaderConfiguration,
     lockRoom, projectRoom, readCandidates,
@@ -53,36 +52,8 @@ type SessionWithMembers = Pick<AttendanceSession,
     'exitReaderId' | 'roomKey' | 'openedAt' | 'closesAt'> & {
     id: number | null; members: ListMember[]; simulated?: true;
 };
-const directory = new LdapDirectoryService();
-const nextProfileLookup = new Map<string, number>();
 const profileLogin = (member: ListMember) => /^\d+$/.test(member.login) ? 's' + member.login : member.login;
-type MemberProfile = { displayName: string; givenName: string | null; surname: string | null };
-
-async function memberProfiles(members: ListMember[]) {
-    const usernames = [...new Set(members.map(profileLogin))];
-    const profiles = new Map<string, MemberProfile>(await findCachedLdapUsersByUsername(usernames));
-    if (!directory.canLookupUsers()) return profiles;
-    const now = Date.now();
-    for (const [username, retryAt] of nextProfileLookup) {
-        if (retryAt <= now) nextProfileLookup.delete(username);
-    }
-    const missing = usernames.filter((username) => {
-        const profile = profiles.get(username);
-        return !profile?.givenName && !profile?.surname && !nextProfileLookup.has(username);
-    });
-    if (missing.length) {
-        for (const username of missing) nextProfileLookup.set(username, now + 5 * 60_000);
-        try {
-            for (const [username, profile] of await directory.findUsers(missing)) {
-                profiles.set(username, profile);
-                await upsertCachedLdapUser(profile);
-            }
-        } catch {
-            console.error('[Attendance] LDAP participant lookup is unavailable.');
-        }
-    }
-    return profiles;
-}
+const memberProfiles = (members: ListMember[]) => findLdapProfiles(members.map(profileLogin));
 
 const memberView = (member: ListMember, profile?: MemberProfile) => ({
     id: member.id,

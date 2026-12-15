@@ -6,6 +6,7 @@ import { canOpenLecturerPlan } from "../../services/authService";
 import "./AdminRegistry.css";
 import "./KantechMonitor.css";
 import KantechDevTools from "./KantechDevTools";
+import KantechDisplays from "./KantechDisplays";
 import KantechReaders from "./KantechReaders";
 import KantechSettings from "./KantechSettings";
 import { KantechNavigation } from "./KantechNavigation";
@@ -45,7 +46,7 @@ export default function KantechMonitor() {
   return (
     <WorkspaceLayout title="Kantech" login={session?.login} back={{ to: "/adminpanel", label: "Administracja" }}
       navigation={{ ownPlan: canOpenLecturerPlan(session) }}>
-      {view === "readers" ? <KantechReaders /> : view === "settings" ? <KantechSettings />
+      {view === "readers" ? <KantechReaders /> : view === "displays" ? <KantechDisplays /> : view === "settings" ? <KantechSettings />
         : dev ? <KantechDevTools /> : <KantechLiveMonitor />}
     </WorkspaceLayout>
   );

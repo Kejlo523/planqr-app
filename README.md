@@ -138,6 +138,29 @@ curl -X POST https://planqr1.wi.zut.edu.pl/api/announcements \
 
 API przyjmuje też parametry formularza (`application/x-www-form-urlencoded`). Błędne parametry zwracają `400` z listą `errors`, nieznane cele `400` z `unknownTargets`, a niedozwolony adres `403`. Wysłanie i wycofanie trafiają do logów jako `API: <nazwa systemu>`.
 
+## Wyświetlacze przy czytnikach
+
+Wyświetlacz przy czytniku, np. Raspberry Pi, pokazuje komunikat po odbiciu karty. Student, który odbija kartę w sali bez swojej listy, widzi, gdzie ma teraz zajęcia, np. „Cześć, Jan | masz zajęcia w WI1- 215 · Programowanie (10:15)”. Gdy zajęcia są w tej sali, a lista nie jest jeszcze otwarta, widzi „prowadzący nie otworzył jeszcze listy”. Gdy plan nie zawiera teraz zajęć, widzi „nie masz teraz zajęć”. Wyświetlacz potwierdza też zapisaną obecność, a prowadzącemu otwarcie i zamknięcie listy. Imię pochodzi z LDAP. Bez profilu wyświetlacz pokazuje samo „Cześć”.
+
+Administrator LDAP dodaje wyświetlacz w **Kantech → Wyświetlacze** (`/adminpanel/kantech?view=displays`). Podaje nazwę i wybiera czytniki. Token urządzenia pojawia się tylko raz, a **Nowy token** unieważnia poprzedni. **Podgląd** pokazuje komunikaty tak, jak zobaczy je urządzenie. Komunikaty pochodzą z odbić zapisanych w trybie `attendance` na czytnikach z grupą RCP. Wyniki tymczasowej symulacji z trybu testowego nie trafiają na wyświetlacz.
+
+Urządzenie odpytuje serwer mniej więcej co sekundę:
+
+```bash
+curl -H "Authorization: Bearer <token>" https://planqr1.wi.zut.edu.pl/api/reader-displays/feed
+```
+
+Odpowiedź zawiera `display`, `serverTime` i `messages` z ostatniej minuty, od najnowszych. Każdy komunikat ma `id` odbicia, `readerId`, `tone` (`success`, `info` albo `warning`), `greeting`, `text` i `occurredAt`. Urządzenie pokazuje każde `id` jeden raz. Błędny albo unieważniony token zwraca `401`.
+
+| Metoda (administrator LDAP) | Działanie |
+| --- | --- |
+| `GET /api/kantech/displays` | Lista wyświetlaczy z czytnikami, `lastSeenAt` i `online` |
+| `POST /api/kantech/displays` | `{ "name", "readerIds" }`, zwraca wyświetlacz i jednorazowy `token` |
+| `PATCH /api/kantech/displays/:id` | Zmiana nazwy i czytników |
+| `POST /api/kantech/displays/:id/token` | Nowy token |
+| `DELETE /api/kantech/displays/:id` | Usunięcie wyświetlacza |
+| `GET /api/kantech/displays/:id/feed` | Ten sam feed na sesji administratora |
+
 ## Tryb testowy Kantecha
 
 Administrator LDAP może otworzyć `/adminpanel/kantech?dev=1` albo `/adminpanel/kantech?=dev`. Lokalny Compose włącza tryb testowy. W innych środowiskach służy do tego oddzielne ustawienie `KANTECH_DEV_TOOLS=true`.

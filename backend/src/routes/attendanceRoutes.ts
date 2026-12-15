@@ -6,6 +6,8 @@ import { DateTime } from 'luxon';
 import { z } from 'zod';
 import { AuthRequest, requireLecturerAccess } from '../middlewares/authMiddleware';
 import { CAMPUS_ZONE } from '../attendance/scheduleTime';
+import { normalizeCardLogin } from '../attendance/cardAlias';
+import { participantAlbum } from '../attendance/identity';
 import { getSimulationAttendance } from '../attendance/devSimulation';
 import { env } from '../config/env';
 import {
@@ -436,7 +438,8 @@ router.post('/sessions/:id/users', auditAction('ATTENDANCE', 'Dodano osobę do l
     const result = await editSession(req, async (tx, session) => {
         if (sessionStatus(session) !== 'open') throw new RequestError(409, 'Attendance session is closed');
         const username = payload.username.toLowerCase();
-        const login = /^\d+$/.test(username) ? 's' + username : username;
+        const album = participantAlbum(normalizeCardLogin(username));
+        const login = album ? 's' + album : username;
         let at = new Date();
         if (payload.entered_at) {
             const lessonDate = DateTime.fromJSDate(session.lessonStart, { zone: CAMPUS_ZONE });
@@ -446,7 +449,6 @@ router.post('/sessions/:id/users', auditAction('ATTENDANCE', 'Dodano osobę do l
         if (at < session.openedAt || (session.closesAt && at >= session.closesAt)) {
             throw new RequestError(400, 'Attendance time must be within the session');
         }
-        const album = /^s?(\d+)$/.exec(login)?.[1] ?? null;
         const data = { name: payload.username, album, firstAt: at, lastAt: at, count: 1, manual: true, removed: false };
         return tx.attendanceMember.upsert({
             where: { sessionId_login: { sessionId: session.id, login } },

@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { AuthRequest, requireLdapAdmin } from '../middlewares/authMiddleware';
 import { attendanceScanRateLimiter } from '../middlewares/securityMiddleware';
 import { normalizeCardAlias, normalizeCardLogin } from '../attendance/cardAlias';
+import { participantAlbum } from '../attendance/identity';
 import { getSimulation, resetSimulation, simulateScan } from '../attendance/devSimulation';
 import { listKantechDevices } from '../attendance/readerGroups';
 import { getObservedAliases } from '../attendance/monitor';
@@ -61,7 +62,7 @@ kantechDevRoutes.post('/cards', auditAction('KANTECH', 'Zapisano przypisanie kar
     const input = mapping.parse(req.body);
     const target = input.role === 'lecturer' ? input.login : input.target;
     const login = normalizeCardLogin(target);
-    const album = input.role === 'participant' ? /^(?:s)?([0-9]+)$/.exec(login)?.[1] ?? null : null;
+    const album = input.role === 'participant' ? participantAlbum(login) : null;
     const data = {
         alias: normalizeCardAlias(input.alias),
         login: album ? 's' + album : login,

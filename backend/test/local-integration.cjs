@@ -693,13 +693,14 @@ async function main() {
         });
         assert.equal((await simulatePlan('WISYNC_1', '49701'))[0].outcome, 'opened');
         const studentMapping = await request(dev + '/cards', {
-            headers, json: { alias: 'WISYNC_25', role: 'participant', target: 's012345', name: 'Inna etykieta' },
+            headers, json: { alias: 'WISYNC_25', role: 'participant', target: 'z012345', name: 'Inna etykieta' },
         });
         assert.equal(studentMapping.status, 200);
         const studentCard = await studentMapping.json();
         assert.equal(studentCard.login, 's012345');
         assert.equal(studentCard.album, '012345');
-        assert.equal((await simulatePlan('WISYNC_25', '49702'))[0].outcome, 'recorded');
+        assert.equal((await simulatePlan('z012345@zut.edu.pl', '49702'))[0].outcome, 'recorded');
+        assert.equal((await simulatePlan('WISYNC_25', '49702'))[0].outcome, 'repeat_tap');
         const previewList = await (await request(previewUrl, { headers })).json();
         assert.equal(previewList.simulated, true);
         assert.equal(previewList.sessionId, null);
@@ -1188,11 +1189,15 @@ async function main() {
         assert.equal((await attempts[1].json()).sessionId, manualList.sessionId);
         assert.equal(manualList.readerGroup, true);
         assert.equal((await openManual(competing)).status, 409);
-        await emit('s68001', new Date(Math.ceil(Date.now() / 1000) * 1000).toISOString(), '49704');
+        const scanNow = () => new Date(Math.ceil(Date.now() / 1000) * 1000).toISOString();
+        await emit('z68001', scanNow(), '49704');
         await waitFor('student card joins the list opened from the lecturer panel', async () => {
             const value = await (await list(9460)).json();
             return value.students.some(({ username }) => username === 's68001');
         });
+        await emit('s68001', scanNow(), '49701');
+        await waitFor('s and z card logins are deduplicated across readers', async () =>
+            (await live()).events.some(({ label, outcome }) => label === 's68001' && outcome === 'repeat_tap'));
         const closeManual = (authorized) => request(sessionsUrl + '/' + manualList.sessionId + '/close', {
             headers: authorized, method: 'POST',
         });

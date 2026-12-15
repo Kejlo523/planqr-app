@@ -34,6 +34,16 @@ test('a mapped campus student login takes precedence over a stale saved album', 
     assert.equal(identity.album, '012345');
 });
 
+test('ZUT cards with a z prefix use the same student identity as s cards', () => {
+    const card = attendanceIdentity(' Z012345@WI.ZUT.EDU.PL ');
+    assert.equal(card.alias, 'z012345');
+    assert.equal(card.login, attendanceIdentity('s012345').login);
+    assert.equal(card.album, '012345');
+    assert.equal(card.isLecturer, false);
+    assert.equal(attendanceIdentity('z012345@example.com'), null);
+    assert.equal(attendanceIdentity('012345'), null);
+});
+
 test('opens at the configured 15 minute boundary, closes once and retains the first participant tap', () => {
     const result = buildTimeline([
         scan('early', time('09:44:59'), 'lecturer', [lesson]),

@@ -1,12 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { env } from '../config/env';
 import { cardAliasKeys, normalizeCardAlias, normalizeCardLogin } from './cardAlias';
-import { findLecturerLessons, findLessons, foldName } from './schedule';
+import { findLecturerLessons, findLessons, findStudentLessons, foldName } from './schedule';
 import { attendanceIdentity } from './identity';
 import { attendanceDb } from './store';
 import { ATTENDANCE_RULES_VERSION, attendanceDeadline, buildTimeline, readerGroupScope, type Lesson, type Scan } from './timeline';
 import { listKantechDevices } from './readerGroups';
-import { readAttendanceCutoffMinutes, readAttendanceOpenMinutes } from './attendanceSettings';
+import { MAX_ATTENDANCE_OPEN_MINUTES, readAttendanceCutoffMinutes, readAttendanceOpenMinutes } from './attendanceSettings';
 
 interface SimulationInput {
     readerId: string;
@@ -109,16 +109,26 @@ export async function simulateScan(login: string, input: SimulationInput) {
     } else if (input.source === 'live' && !scope) {
         event.outcome = 'reader_without_group';
     } else {
-        const demoStart = Date.parse(events.find((item) => item.source === 'demo')?.occurredAt ?? event.occurredAt);
         const configured = Boolean(scope || exitReaderId);
         const attendanceCutoffMinutes = await readAttendanceCutoffMinutes(attendanceDb);
         const attendanceOpenMinutes = await readAttendanceOpenMinutes(attendanceDb);
-        const candidates = card.isLecturer && (!configured || direction === 'ENTRY') ? input.source === 'demo' ? [{
-            id: 'demo', key: 'demo-session', title: 'Zajęcia testowe',
-            start: new Date(demoStart).toISOString(),
-            end: new Date(demoStart + 90 * 60_000).toISOString(),
-        }] : card.scheduleId ? await findLessons(card.scheduleId, at, env.ZUT_SCHEDULE_STUDENT_URL, attendanceOpenMinutes)
-            : await findLecturerLessons(card.login, profile, at, env.ZUT_SCHEDULE_STUDENT_URL, attendanceOpenMinutes) : [];
+        let candidates: Lesson[] = [];
+        if (card.isLecturer && (!configured || direction === 'ENTRY')) {
+            if (input.source === 'demo') {
+                const demoStart = Date.parse(events.find((item) => item.source === 'demo')?.occurredAt ?? event.occurredAt);
+                candidates = [{
+                    id: 'demo', key: 'demo-session', title: 'Zajęcia testowe',
+                    start: new Date(demoStart).toISOString(),
+                    end: new Date(demoStart + 90 * 60_000).toISOString(),
+                }];
+            } else {
+                candidates = card.scheduleId
+                    ? await findLessons(card.scheduleId, at, env.ZUT_SCHEDULE_STUDENT_URL, attendanceOpenMinutes)
+                    : await findLecturerLessons(card.login, profile, at, env.ZUT_SCHEDULE_STUDENT_URL, attendanceOpenMinutes);
+            }
+        } else if (input.source === 'live' && !card.isLecturer && card.album) {
+            candidates = await findStudentLessons(card.album, at, env.ZUT_SCHEDULE_STUDENT_URL, MAX_ATTENDANCE_OPEN_MINUTES);
+        }
         const simulatedRoom = scope ? `${scope}:${input.source}` : JSON.stringify([input.source, entry?.id ?? input.readerId]);
         event.scan = {
             id, readerId: input.readerId, roomKey: simulatedRoom, roomLabel: previewReader?.label ?? entry?.label ?? 'Sala testowa',
@@ -127,12 +137,13 @@ export async function simulateScan(login: string, input: SimulationInput) {
             rulesVersion: configured ? ATTENDANCE_RULES_VERSION : undefined,
             attendanceCutoffMinutes,
             attendanceOpenMinutes,
-            occurredAt: at, candidates, selectedKey: null, resolution: 'no_match',
+            occurredAt: at, candidates, selectedKey: null,
+            resolution: input.source === 'demo' ? 'none' : candidates.length ? 'matched' : 'no_match',
         };
         const scans = events.flatMap((item) => item.scan?.roomKey === simulatedRoom ? [item.scan] : []);
         const timeline = buildTimeline([...scans, event.scan], new Map());
         event.outcome = timeline.outcomes.get(id) ?? 'received';
-        if (input.source === 'live' && event.outcome === 'no_match' && candidates.length
+        if (input.source === 'live' && card.isLecturer && event.outcome === 'no_match' && candidates.length
             && candidates.every(({ end }) => +at >= attendanceDeadline(end, attendanceCutoffMinutes))) {
             event.outcome = 'attendance_cutoff';
         }

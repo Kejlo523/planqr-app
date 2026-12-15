@@ -10,13 +10,13 @@ export const attendanceCutoffOptions = Array.from(
     { length: (maximum - minimum) / step + 1 }, (_, index) => minimum + index * step,
 );
 const openMinimum = 5;
-const openMaximum = 60;
+export const MAX_ATTENDANCE_OPEN_MINUTES = 60;
 export const attendanceOpenOptions = Array.from(
-    { length: (openMaximum - openMinimum) / step + 1 }, (_, index) => openMinimum + index * step,
+    { length: (MAX_ATTENDANCE_OPEN_MINUTES - openMinimum) / step + 1 }, (_, index) => openMinimum + index * step,
 );
 export const attendanceSettingsInput = z.object({
     attendanceCutoffMinutes: z.number().int().min(minimum).max(maximum).multipleOf(step).optional(),
-    attendanceOpenMinutes: z.number().int().min(openMinimum).max(openMaximum).multipleOf(step).optional(),
+    attendanceOpenMinutes: z.number().int().min(openMinimum).max(MAX_ATTENDANCE_OPEN_MINUTES).multipleOf(step).optional(),
 }).refine((value) => value.attendanceCutoffMinutes !== undefined || value.attendanceOpenMinutes !== undefined);
 
 export async function readAttendanceCutoffMinutes(database: Prisma.TransactionClient) {

@@ -130,12 +130,16 @@ export function buildTimeline(scans: Scan[], manualCloses: ReadonlyMap<string, D
                 active.ambiguousFrom ??= new Date(at);
             }
             if (isLecturer && !owner) {
-                if (scan.candidates.some((lesson) => lesson.key !== active!.lesson.key
+                if (scan.resolution === 'pending') {
+                    outcomes.set(scan.id, 'pending');
+                    continue;
+                }
+                if (scan.candidates.some((lesson) => !sameLesson(lesson, active!.lesson)
                     && isLessonOpenableAt(lesson, at, scan.attendanceOpenMinutes))) {
                     active.ambiguousFrom ??= new Date(at);
+                    outcomes.set(scan.id, 'room_in_use');
+                    continue;
                 }
-                outcomes.set(scan.id, 'room_in_use');
-                continue;
             }
             if (owner) {
                 const hasAnotherEligibleLesson = scan.candidates.some((lesson) => {
@@ -156,16 +160,17 @@ export function buildTimeline(scans: Scan[], manualCloses: ReadonlyMap<string, D
                     continue;
                 }
             }
-            if (!isLecturer && scan.album) {
+            if (!isLecturer && scan.album && scan.resolution !== 'none') {
                 if (scan.resolution === 'pending') {
                     outcomes.set(scan.id, 'pending');
                     continue;
                 }
-                const deadline = scan.rulesVersion === ATTENDANCE_RULES_VERSION
-                    ? (lesson: Lesson) => attendanceDeadline(lesson.end, scan.attendanceCutoffMinutes)
+                const { attendanceOpenMinutes, attendanceCutoffMinutes } = active.opener;
+                const deadline = currentSession
+                    ? (lesson: Lesson) => attendanceDeadline(lesson.end, attendanceCutoffMinutes)
                     : (lesson: Lesson) => Date.parse(lesson.end);
                 const studentLessons = scan.candidates.filter((lesson) =>
-                    isLessonOpenableAt(lesson, scan.occurredAt, scan.attendanceOpenMinutes)
+                    isLessonOpenableAt(lesson, scan.occurredAt, attendanceOpenMinutes)
                     && +scan.occurredAt < deadline(lesson),
                 );
                 if (studentLessons.length !== 1 || !sameLesson(studentLessons[0], active.lesson)) {
@@ -218,6 +223,10 @@ export function buildTimeline(scans: Scan[], manualCloses: ReadonlyMap<string, D
             outcomes.set(scan.id, 'exit_ignored');
             continue;
         }
+        if (!isLecturer) {
+            outcomes.set(scan.id, 'no_session');
+            continue;
+        }
 
         const currentRules = scan.rulesVersion === ATTENDANCE_RULES_VERSION;
         const endOfAttendance = currentRules
@@ -232,8 +241,7 @@ export function buildTimeline(scans: Scan[], manualCloses: ReadonlyMap<string, D
         if (!lesson) {
             const noLesson = scan.resolution === 'pending' || scan.resolution === 'attendance_cutoff'
                 ? scan.resolution : 'no_match';
-            outcomes.set(scan.id, eligible.length > 1 ? 'choose_lesson'
-                : isLecturer ? noLesson : 'no_session');
+            outcomes.set(scan.id, eligible.length > 1 ? 'choose_lesson' : noLesson);
             continue;
         }
         const key = JSON.stringify([scan.roomKey, scan.login, lesson.key]);

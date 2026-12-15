@@ -166,6 +166,19 @@ test('keeps an enrolled student unresolved while their timetable request is pend
     assert.equal([...sessions.values()][0].members.has('s123456'), false);
 });
 
+test('a student timetable cannot open a list and older saved taps still project', () => {
+    const opener = { ...scan('first', start, 'lecturer', [lesson]), rulesVersion: ATTENDANCE_RULES_VERSION };
+    const student = { ...scan('student', time('10:00:10'), 's123456', [lesson]), album: '123456' };
+    const unopened = buildTimeline([student], new Map());
+    assert.equal(unopened.outcomes.get('student'), 'no_session');
+    assert.equal(unopened.sessions.size, 0);
+
+    const legacy = { ...student, candidates: [], resolution: 'none' };
+    const reopened = buildTimeline([opener, legacy], new Map());
+    assert.equal(reopened.outcomes.get('student'), 'recorded');
+    assert.equal([...reopened.sessions.values()][0].members.has('s123456'), true);
+});
+
 test('temporarily buffers students while a lecturer scan is unresolved and releases them if no conflict exists', () => {
     const previous = { ...lesson, key: 'previous', start: time('10:00:00'), end: time('11:30:00') };
     const opener = { ...scan('first', time('10:00:00'), 'lecturer', [previous]),

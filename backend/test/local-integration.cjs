@@ -638,6 +638,7 @@ async function main() {
         const visitor = (await simulate('wi_sync12'))[0];
         assert.equal(visitor.outcome, 'recorded');
         assert.equal(visitor.label, 'Gość testowy');
+        assert.equal((await simulate('WISYNC_2'))[0].outcome, 'recorded');
         assert.equal((await simulate('WISYNC_1'))[0].outcome, 'repeat_tap');
         assert.equal((await simulate('WISYNC_1', '49922'))[0].outcome, 'closed');
         assert.equal((await list('demo')).status, 404);
@@ -684,17 +685,23 @@ async function main() {
             _building_id: 'TEST', _room_number: roomNumber, start: at(start), end: at(end), students,
         });
         assert.ok((await request(simulator + '/test/schedule', {
-            json: [event(9000, -10_800, -8_100), event(9001, -600, 2_100, '201', ['123456']), event(9002, 300, 2_400, '202'),
-                event(9003, 600, 2_700, '202')],
+            json: [event(9000, -10_800, -8_100, '201', ['123456', '654321']),
+                event(9001, -600, 2_100, '201', ['123456']), event(9002, 300, 2_400, '202', ['654321']),
+                event(9003, 600, 2_700, '202', ['654321'])],
         })).ok);
         const studentSchedule = await request(simulator + '/schedule_student.php?number=123456');
-        assert.deepEqual((await studentSchedule.json()).filter((item) => item?.id).map(({ id }) => id), [9001]);
+        assert.deepEqual((await studentSchedule.json()).filter((item) => item?.id).map(({ id }) => id), [9000, 9001]);
         const otherStudentSchedule = await request(simulator + '/schedule_student.php?number=654321');
         assert.deepEqual((await otherStudentSchedule.json()).filter((item) => item?.id).map(({ id }) => id), [9000, 9002, 9003]);
         await request(simulator + '/test/availability', { json: { schedule: false } });
         server = startBackend('attendance');
         worker = launch('dist/attendance/worker.js', buttons.worker);
         headers = await authenticate();
+        const settingsUrl = api + '/api/kantech/settings';
+        assert.equal((await (await request(settingsUrl, { headers })).json()).attendanceOpenMinutes, 15);
+        assert.equal((await request(settingsUrl, {
+            headers, method: 'PUT', json: { attendanceOpenMinutes: 30 },
+        })).status, 200);
         await emit('WISYNC_1', at(-2_402));
         await waitFor('ungrouped entry cannot start a list', async () => (await live()).events.some(
             ({ readerId, occurredAt, outcome }) => readerId === '49919' && occurredAt === at(-2_402) && outcome === 'reader_without_group'));
@@ -774,7 +781,7 @@ async function main() {
             const response = await list(9000);
             if (response.ok) {
                 const value = await response.json();
-                if (value.status === 'closed') return value;
+                if (value.status === 'closed' && value.totalPresent === 1) return value;
             }
         });
         assert.equal(historical.status, 'closed');
@@ -799,7 +806,9 @@ async function main() {
         const key = pending.choices.find((item) => item.id === '9003').key;
         const choose = '/api/attendance/pending/' + pending.id + '/choose';
         assert.equal((await request(api + choose, { headers: lecturer, json: { key } })).status, 404);
-        assert.equal((await request(api + choose, { headers, json: { key } })).status, 204);
+        const choice = await request(api + choose, { headers, json: { key } });
+        assert.equal(choice.status, 200);
+        assert.equal((await choice.json()).outcome, 'opened');
         const chosen = await (await list(9003)).json();
         assert.equal(chosen.totalPresent, 1);
         assert.equal((await list(9002)).status, 404);
@@ -813,6 +822,9 @@ async function main() {
         assert.equal((await request(api + '/api/devices/' + tabletId, {
             headers, method: 'PUT', json: { status: 'ACTIVE' },
         })).status, 204);
+        assert.equal((await request(settingsUrl, {
+            headers, method: 'PUT', json: { attendanceOpenMinutes: 15 },
+        })).status, 200);
         await browserSmoke(api, simulator, ldapPassword, directory, previewList.students);
         await emit('WISYNC_1', at(-25), '49922');
         await waitFor('close chosen lesson through its exit', async () => (await (await list(9003)).json()).status === 'closed');
@@ -904,8 +916,8 @@ async function main() {
                 VALUES ($1, $2, $3, $4, 'teacher')`, ['alandz', 'Łądź Alicja', 'Alicja', 'Łądź']);
             assert.ok((await request(simulator + '/test/schedule', {
                 json: [
-                    { ...event(9100, -30, 2_100), teacher: 'test-accented', group_name: 'L7' },
-                    { ...event(9200, -20, 2_100, '202'), teacher: 'Żółć Jan', imie: 'Jan', nazwisko: 'Żółć' },
+                    { ...event(9100, -30, 2_100, '201', ['054321']), teacher: 'test-accented', group_name: 'L7' },
+                    { ...event(9200, -20, 2_100, '202', ['23465']), teacher: 'Żółć Jan', imie: 'Jan', nazwisko: 'Żółć' },
                 ],
             })).ok);
             await emit('alandz@zut.edu.pl', at(-12));
@@ -993,24 +1005,26 @@ async function main() {
         }] } });
         assert.equal(single.status, 201);
         const singleGroup = await single.json();
-        assert.ok((await request(simulator + '/test/schedule', { json: [event(9300, -300, 2_100, '403')] })).ok);
+        assert.ok((await request(simulator + '/test/schedule', { json: [event(9300, -300, 2_100, '403', ['012388'])] })).ok);
         await emit('WISYNC_1', at(-100), singleReader.id);
-        await emit('s054321', at(-95), singleReader.id);
+        await emit('s012388', at(-95), singleReader.id);
         await emit('WISYNC_1', at(-41), singleReader.id);
         await waitFor('single reader refuses to close after 59 seconds', async () =>
             (await live()).events.some(({ readerId, outcome }) => readerId === singleReader.id && outcome === 'close_too_soon'));
-        const singleList = await (await list(9300)).json();
+        const singleList = await waitFor('student timetable resolves for the bidirectional reader', async () => {
+            const value = await (await list(9300)).json();
+            return value.totalPresent === 1 && value;
+        });
         assert.equal(singleList.status, 'open');
         assert.equal(singleList.exitReaderId, singleReader.id);
-        assert.equal(singleList.totalPresent, 1);
         await emit('WISYNC_1', at(-40), singleReader.id);
         const singleClosed = await waitFor('single reader closes at 60 seconds', async () => {
             const snapshot = await (await list(9300)).json();
             return snapshot.status === 'closed' ? snapshot : undefined;
         });
         assert.equal(singleClosed.closedAt, at(-40));
-        assert.equal(singleClosed.students[0].username, 's054321');
-        assert.equal(singleClosed.students[0].albumNumber, '054321');
+        assert.equal(singleClosed.students[0].username, 's012388');
+        assert.equal(singleClosed.students[0].albumNumber, '012388');
         assert.equal((await request(groupsUrl + '/' + singleGroup.id, { method: 'DELETE', headers })).status, 204);
         console.log('Group configuration and bidirectional reader closing threshold passed.');
 
@@ -1029,7 +1043,7 @@ async function main() {
         assert.equal((await request(groupsUrl, { headers, json: { name: 'Duplikat', devices: devices.slice(1) } })).status, 409);
         assert.equal((await request(readersApi + '/49701', { method: 'DELETE', headers })).status, 404);
 
-        assert.ok((await request(simulator + '/test/schedule', { json: [event(9450, -650, 2_100)] })).ok);
+        assert.ok((await request(simulator + '/test/schedule', { json: [event(9450, -650, 2_100, '201', ['123456'])] })).ok);
         await emit('WISYNC_1', at(-500), '49701');
         await emit('s123456', at(-490), '49702');
         await emit('WISYNC_2', at(-485), '49703');
@@ -1069,9 +1083,9 @@ async function main() {
         assert.deepEqual((await (await request(eventUrl + eventFilters, { headers })).json()).events, []);
         assert.equal((await request(eventUrl + 'from=2026-03-30&to=2026-03-29', { headers })).status, 400);
 
-        assert.ok((await request(simulator + '/test/schedule', { json: [event(9451, -360, 1_690)] })).ok);
+        assert.ok((await request(simulator + '/test/schedule', { json: [event(9451, -360, 1_690, '201', ['50001'])] })).ok);
         await emit('WISYNC_1', at(-350), '49703');
-        await emit('s123456', at(-111), '49704');
+        await emit('s50001', at(-111), '49704');
         await emit('s22222', at(-110), '49701');
         await emit('WISYNC_1', at(-95), '49701');
         const expired = await waitFor('attendance stops at the automatic deadline', async () => {
@@ -1081,10 +1095,9 @@ async function main() {
             return value.status === 'closed' && value.totalPresent === 1 && value;
         });
         assert.equal(expired.closedAt, at(-110));
-        assert.deepEqual(expired.students.map(({ username }) => username), ['s123456']);
+        assert.deepEqual(expired.students.map(({ username }) => username), ['s50001']);
         assert.ok((await live()).events.some(({ label, outcome }) => label === 's22222' && outcome === 'no_session'));
 
-        const settingsUrl = api + '/api/kantech/settings';
         const saveCutoff = (attendanceCutoffMinutes, authorized = headers) =>
             request(settingsUrl, { method: 'PUT', json: { attendanceCutoffMinutes }, headers: authorized });
         assert.equal((await request(settingsUrl)).status, 401);
@@ -1093,18 +1106,18 @@ async function main() {
         assert.equal((await saveCutoff(25, lecturer)).status, 403);
         for (const invalid of [10, 26, 80, '25']) assert.equal((await saveCutoff(invalid)).status, 400);
         assert.equal((await saveCutoff(25)).status, 200);
-        assert.ok((await request(simulator + '/test/schedule', { json: [event(9452, -200, 1_480)] })).ok);
+        assert.ok((await request(simulator + '/test/schedule', { json: [event(9452, -200, 1_480, '201', ['50002'])] })).ok);
         await emit('WISYNC_1', at(-80), '49703');
         await waitFor('lecturer opens in the new five-minute window', async () => (await list(9452)).ok);
         assert.equal((await saveCutoff(75)).status, 200);
-        await emit('s123456', at(-40), '49704');
+        await emit('s50002', at(-40), '49704');
         await emit('s22222', at(-20), '49701');
         const previousDeadline = await waitFor('changing the limit preserves the earlier session deadline', async () => {
             const value = await (await list(9452)).json();
             return value.status === 'closed' && value.totalPresent === 1 && value;
         });
         assert.equal(previousDeadline.closedAt, at(-20));
-        assert.deepEqual(previousDeadline.students.map(({ username }) => username), ['s123456']);
+        assert.deepEqual(previousDeadline.students.map(({ username }) => username), ['s50002']);
         await waitFor('tap at the configured deadline is excluded', async () =>
             (await live()).events.some(({ label, outcome, occurredAt }) =>
                 label === 's22222' && outcome === 'no_session' && occurredAt === at(-20)));
@@ -1131,12 +1144,12 @@ async function main() {
         const aroundSwitch = (offset) => new Date(cutover + offset).toISOString();
         const fixtureRoom = {
             ...event(9400, -300, 3_600, '129'), start: aroundSwitch(-60_000), end: aroundSwitch(3_600_000),
-            _building_id: 'WI_WI2', _room_number: '306', room: 'WI WI2- 306',
+            _building_id: 'WI_WI2', _room_number: '306', room: 'WI WI2- 306', students: ['94002'],
         };
         assert.ok((await request(simulator + '/test/schedule', {
             json: [fixtureRoom,
-                { ...fixtureRoom, id: 9401, teacher: 'test-teacher-2' },
-                { ...fixtureRoom, id: 9402, teacher: 'Nowak Jan', imie: 'Jan', nazwisko: 'Nowak' }],
+                { ...fixtureRoom, id: 9401, teacher: 'test-teacher-2', students: ['94004'] },
+                { ...fixtureRoom, id: 9402, teacher: 'Nowak Jan', imie: 'Jan', nazwisko: 'Nowak', students: [] }],
         })).ok);
         await emit('s94001', aroundSwitch(-2_000));
         await emit('dnowak@zut.edu.pl', aroundSwitch(1_000));

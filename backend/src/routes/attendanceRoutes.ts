@@ -272,7 +272,8 @@ router.post('/pending/:id/choose', auditAction('ATTENDANCE', 'Wybrano zajęcia d
         if (!readCandidates(scan).some((lesson) => lesson.key === key)) {
             throw new RequestError(400, 'Lesson is not a candidate for this scan');
         }
-        const selectedAt = new Date(Math.max(Date.now(), scan.occurredAt.getTime() + 1));
+        const selectedAt = scan.outcome === 'room_in_use'
+            ? new Date(Math.max(Date.now(), scan.occurredAt.getTime() + 1)) : null;
         await tx.attendanceScan.update({ where: { id: scan.id }, data: { selectedKey: key, selectedAt } });
         await projectRoom(tx, scan.roomKey);
         const result = await tx.attendanceScan.findUniqueOrThrow({ where: { id: scan.id }, select: { outcome: true } });

@@ -2,7 +2,7 @@ import { AttendanceScan, KantechEvent, Prisma, PrismaClient } from '@prisma/clie
 import { env } from '../config/env';
 import { findLecturerLessons, findLessons, findStudentLessons } from './schedule';
 import { ATTENDANCE_RULES_VERSION, DEFAULT_ATTENDANCE_CUTOFF_MINUTES, DEFAULT_ATTENDANCE_OPEN_MINUTES, attendanceDeadline, buildTimeline, Lesson, lessonSchema, readerGroupScope } from './timeline';
-import { readAttendanceCutoffMinutes, readAttendanceOpenMinutes } from './attendanceSettings';
+import { MAX_ATTENDANCE_OPEN_MINUTES, readAttendanceCutoffMinutes, readAttendanceOpenMinutes } from './attendanceSettings';
 import { shouldRemoveProjectedMember } from './attendanceMemberProjection';
 import { cardAliasKeys, normalizeCardLogin } from './cardAlias';
 import { attendanceIdentity } from './identity';
@@ -109,9 +109,9 @@ async function ingestScans(tx: Prisma.TransactionClient, readerId: string, event
     const exitReaderId = entry?.singleReader ? entry.id : entry?.exitReaderId ?? null;
     const attendanceTimes = events.flatMap((event) =>
         event.captureMode === 'attendance' && event.occurredAt && event.granted ? [+event.occurredAt] : []);
-    const attendanceCutoffMinutes = groupScope && reader?.direction === 'ENTRY' && attendanceTimes.length
+    const attendanceCutoffMinutes = groupScope && attendanceTimes.length
         ? await readAttendanceCutoffMinutes(tx) : DEFAULT_ATTENDANCE_CUTOFF_MINUTES;
-    const attendanceOpenMinutes = groupScope && reader?.direction === 'ENTRY' && attendanceTimes.length
+    const attendanceOpenMinutes = groupScope && attendanceTimes.length
         ? await readAttendanceOpenMinutes(tx) : DEFAULT_ATTENDANCE_OPEN_MINUTES;
     // Old lists can still receive taps in their original scope until they close.
     const legacySessions = !groupScope && entry?.direction && attendanceTimes.length
@@ -143,8 +143,8 @@ async function ingestScans(tx: Prisma.TransactionClient, readerId: string, event
                     occurredAt >= openedAt && (!closesAt || occurredAt < closesAt))?.roomKey;
                 outcome = 'reader_without_group';
                 if (roomKey && reader.direction && entry) {
-                    const canResolve = Boolean(groupScope) && reader.direction === 'ENTRY'
-                        && (card.isLecturer || Boolean(card.album));
+                    const canResolve = Boolean(groupScope)
+                        && (card.isLecturer ? reader.direction === 'ENTRY' : Boolean(card.album));
                     outcome = 'received';
                     data.push({
                         id: event.id, readerId, roomKey, buildingId: entry.buildingId, roomNumber: entry.roomNumber,
@@ -232,7 +232,7 @@ export async function resolvePendingScans() {
                         where: { username: scan.login }, select: { givenName: true, surname: true },
                     }), scan.occurredAt, undefined, scan.attendanceOpenMinutes)
                 : scan.album
-                    ? await findStudentLessons(scan.album, scan.occurredAt, undefined, scan.attendanceOpenMinutes)
+                    ? await findStudentLessons(scan.album, scan.occurredAt, undefined, MAX_ATTENDANCE_OPEN_MINUTES)
                     : [];
         } catch {
             await attendanceDb.attendanceScan.updateMany({
@@ -241,10 +241,10 @@ export async function resolvePendingScans() {
             });
             continue;
         }
-        const eligible = scan.rulesVersion === ATTENDANCE_RULES_VERSION
+        const isLecturer = scan.isLecturer ?? Boolean(scan.scheduleId);
+        const eligible = isLecturer && scan.rulesVersion === ATTENDANCE_RULES_VERSION
             ? candidates.filter(({ end }) => +scan.occurredAt < attendanceDeadline(end, scan.attendanceCutoffMinutes))
             : candidates;
-        const isLecturer = scan.isLecturer ?? Boolean(scan.scheduleId);
         const resolution = isLecturer
             ? eligible.length > 1 ? 'choose_lesson' : eligible.length ? 'matched'
                 : candidates.length ? 'attendance_cutoff' : 'no_match'

@@ -1,4 +1,5 @@
 import { AttendanceMember, AttendanceSession, Prisma } from '@prisma/client';
+import { randomUUID } from 'node:crypto';
 import { auditAction } from '../middlewares/auditMiddleware';
 import { Response, Router } from 'express';
 import { DateTime } from 'luxon';
@@ -7,13 +8,21 @@ import { AuthRequest, requireLecturerAccess } from '../middlewares/authMiddlewar
 import { CAMPUS_ZONE } from '../attendance/scheduleTime';
 import { getSimulationAttendance } from '../attendance/devSimulation';
 import { env } from '../config/env';
-import { isReaderGroupScope } from '../attendance/timeline';
+import {
+    ATTENDANCE_RULES_VERSION, MANUAL_ATTENDANCE_OPEN, attendanceDeadline, isLessonOpenableAt,
+    isReaderGroupScope, readerGroupScope,
+} from '../attendance/timeline';
+import {
+    MAX_ATTENDANCE_OPEN_MINUTES, readAttendanceCutoffMinutes, readAttendanceOpenMinutes,
+} from '../attendance/attendanceSettings';
+import { findLecturerLessons, findLessons } from '../attendance/schedule';
 import { attendanceChoiceResult } from '../attendance/attendanceChoiceResult';
 import { attendanceNotification } from '../attendance/attendanceNotification';
 import { LdapDirectoryService } from '../services/ldapDirectoryService';
 import { findCachedLdapUsersByUsername, upsertCachedLdapUser } from '../services/ldapUserCacheService';
 import {
-    attendanceDb, lockRoom, projectRoom, readCandidates,
+    attendanceDb, lessonsAvailableInRoom, lockLecturerAttendance, lockReaderConfiguration,
+    lockRoom, projectRoom, readCandidates,
 } from '../attendance/store';
 
 const router = Router();
@@ -28,6 +37,11 @@ const listQuery = z.object({
 const memberBody = z.object({
     username: z.string().trim().min(1).max(100),
     entered_at: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/).optional(),
+});
+const openSessionBody = z.object({
+    lessonId: z.string().trim().min(1).max(180),
+    lessonStart: z.string().datetime({ offset: true }),
+    readerGroupId: z.number().int().positive().nullable(),
 });
 
 type ListMember = Pick<AttendanceMember, 'id' | 'login' | 'name' | 'album' | 'firstAt' | 'lastAt' | 'count' | 'manual'>;
@@ -107,7 +121,7 @@ const sessionView = (session: SessionWithMembers, profiles?: ReadonlyMap<string,
         lecturerUsername: session.ownerLogin,
         lecturerDisplayName: session.ownerName,
         lecturerCardHex: '',
-        doorId: session.readerId,
+        doorId: session.readerId || null,
         exitReaderId: session.exitReaderId,
         readerGroup: isReaderGroupScope(session.roomKey),
         openedAt: session.openedAt.toISOString(),
@@ -183,6 +197,7 @@ router.get('/notifications', handle(async (req, res) => {
         where: {
             login: owner(req).ownerLogin,
             isLecturer: true,
+            resolution: { not: MANUAL_ATTENDANCE_OPEN },
             receivedAt: { gte: sinceInput },
             outcome: { in: ['opened', 'attendance_cutoff'] },
         },
@@ -195,6 +210,107 @@ router.get('/notifications', handle(async (req, res) => {
         return notification ? [{ ...notification, occurredAt: scan.occurredAt.toISOString() }] : [];
     }).reverse());
 }));
+
+router.get('/opening-options', handle(async (req, res) => {
+    if (!req.user!.canAccessLecturerPlan) throw new RequestError(403, 'Wymagany jest dostęp do planu prowadzącego.');
+    const [readerGroups, attendanceOpenMinutes, attendanceCutoffMinutes] = await Promise.all([
+        attendanceDb.attendanceReaderGroup.findMany({
+            where: { readers: { some: { direction: 'ENTRY' } } },
+            select: { id: true, name: true },
+            orderBy: [{ name: 'asc' }, { id: 'asc' }],
+        }),
+        readAttendanceOpenMinutes(attendanceDb),
+        readAttendanceCutoffMinutes(attendanceDb),
+    ]);
+    res.json({ readerGroups, attendanceOpenMinutes, attendanceCutoffMinutes });
+}));
+
+router.post('/sessions', auditAction('ATTENDANCE', 'Otwarto listę obecności z panelu', (req) => req.body?.lessonId),
+    handle(async (req, res) => {
+        const user = req.user!;
+        if (!user.canAccessLecturerPlan) throw new RequestError(403, 'Wymagany jest dostęp do planu prowadzącego.');
+        const { lessonId, lessonStart, readerGroupId } = openSessionBody.parse(req.body);
+        const { ownerLogin } = owner(req);
+        const start = new Date(lessonStart);
+        const occurrence = { ...owner(req), lessonId, lessonStart: start };
+        const existing = await attendanceDb.attendanceSession.findFirst({ where: occurrence, include: members });
+        if (existing) {
+            res.json(sessionView(existing, await memberProfiles(existing.members)));
+            return;
+        }
+
+        const source = env.ZUT_ATTENDANCE_SCHEDULE_URL ?? env.ZUT_SCHEDULE_STUDENT_URL;
+        const cards = await attendanceDb.attendanceCard.findMany({
+            where: { login: ownerLogin, scheduleId: { not: null } }, distinct: ['scheduleId'], select: { scheduleId: true },
+        });
+        const requestedLesson = (lesson: { id: string; start: string }) =>
+            lesson.id === lessonId && Date.parse(lesson.start) === +start;
+        const now = new Date();
+        const ownSchedules = new Set(
+            [user.displayName, ...cards.map(({ scheduleId }) => scheduleId)].filter((value): value is string => Boolean(value)),
+        );
+        let lesson;
+        for (const scheduleId of ownSchedules) {
+            lesson = (await findLessons(scheduleId, now, source, MAX_ATTENDANCE_OPEN_MINUTES)).find(requestedLesson);
+            if (lesson) break;
+        }
+        if (!lesson && user.surname) {
+            lesson = (await findLecturerLessons(ownerLogin, {
+                givenName: user.givenName ?? null, surname: user.surname,
+            }, now, source, MAX_ATTENDANCE_OPEN_MINUTES)).find(requestedLesson);
+        }
+        if (!lesson) throw new RequestError(404, 'Tych zajęć nie ma teraz w Twoim planie.');
+        const ownLesson = lesson;
+        const roomKey = readerGroupId === null
+            ? JSON.stringify(['manual-attendance', ownerLogin])
+            : readerGroupScope(readerGroupId);
+        const result = await attendanceDb.$transaction(async (tx) => {
+            await lockReaderConfiguration(tx);
+            await lockRoom(tx, roomKey);
+            await lockLecturerAttendance(tx, ownerLogin);
+            const previous = await tx.attendanceSession.findFirst({ where: occurrence, include: members });
+            if (previous) return { session: previous, created: false };
+
+            const reader = readerGroupId === null ? null : await tx.attendanceReader.findFirst({
+                where: { groupId: readerGroupId, direction: 'ENTRY' },
+                orderBy: { id: 'asc' },
+            });
+            if (readerGroupId !== null && !reader) throw new RequestError(404, 'Wybrana grupa RCP jest niedostępna.');
+            const openedAt = new Date();
+            const [attendanceOpenMinutes, attendanceCutoffMinutes] = await Promise.all([
+                readAttendanceOpenMinutes(tx), readAttendanceCutoffMinutes(tx),
+            ]);
+            if (!isLessonOpenableAt(ownLesson, openedAt, attendanceOpenMinutes)) {
+                throw new RequestError(409, `Listę można otworzyć najwcześniej ${attendanceOpenMinutes} min przed zajęciami.`);
+            }
+            if (+openedAt >= attendanceDeadline(ownLesson.end, attendanceCutoffMinutes)) {
+                throw new RequestError(409, `Zapis obecności kończy się ${attendanceCutoffMinutes} min przed końcem zajęć.`);
+            }
+            const active = await tx.attendanceSession.findFirst({
+                where: { roomKey, voided: false, sentAt: null, OR: [{ closesAt: null }, { closesAt: { gt: openedAt } }] },
+                select: { id: true },
+            });
+            if (active) throw new RequestError(409, readerGroupId === null
+                ? 'Masz już otwartą listę ręczną.'
+                : 'Ta grupa RCP ma już otwartą listę.');
+
+            await tx.attendanceScan.create({ data: {
+                id: randomUUID(), alias: ownerLogin, login: ownerLogin, name: user.displayName || ownerLogin,
+                roomKey, readerId: reader?.id ?? '', exitReaderId: reader?.singleReader ? reader.id : reader?.exitReaderId,
+                buildingId: reader?.buildingId ?? '', roomNumber: reader?.roomNumber ?? '',
+                roomLabel: ownLesson.room || reader?.label || '', isLecturer: true,
+                scheduleId: ownLesson.teacherScheduleId, occurredAt: openedAt,
+                rulesVersion: ATTENDANCE_RULES_VERSION, attendanceOpenMinutes, attendanceCutoffMinutes,
+                candidates: [ownLesson], selectedKey: ownLesson.key, resolution: MANUAL_ATTENDANCE_OPEN,
+            } });
+            await projectRoom(tx, roomKey);
+            const session = await tx.attendanceSession.findFirst({ where: { ...occurrence, roomKey }, include: members });
+            if (!session) throw new RequestError(409, 'Nie udało się otworzyć listy w wybranej grupie.');
+            return { session, created: true };
+        }, { timeout: 20_000 });
+        res.status(result.created ? 201 : 200).json(sessionView(result.session, await memberProfiles(result.session.members)));
+    }),
+);
 
 router.get('/list', handle(async (req, res) => {
     const query = listQuery.parse(req.query);
@@ -269,8 +385,13 @@ router.post('/pending/:id/choose', auditAction('ATTENDANCE', 'Wybrano zajęcia d
         if (!scan || !['choose_lesson', 'room_in_use'].includes(scan.outcome)) {
             throw new RequestError(409, 'Scan already resolved');
         }
-        if (!readCandidates(scan).some((lesson) => lesson.key === key)) {
+        const lesson = readCandidates(scan).find((candidate) => candidate.key === key);
+        if (!lesson) {
             throw new RequestError(400, 'Lesson is not a candidate for this scan');
+        }
+        await lockLecturerAttendance(tx, scan.login);
+        if (!(await lessonsAvailableInRoom(tx, scan.login, scan.roomKey, [lesson])).length) {
+            throw new RequestError(409, 'Te zajęcia mają już listę przypisaną do innej grupy.');
         }
         const selectedAt = scan.outcome === 'room_in_use'
             ? new Date(Math.max(Date.now(), scan.occurredAt.getTime() + 1)) : null;
@@ -287,10 +408,7 @@ router.post('/pending/:id/choose', auditAction('ATTENDANCE', 'Wybrano zajęcia d
 router.post('/sessions/:id/close', auditAction('ATTENDANCE', 'Zamknięto listę obecności'), handle(async (req, res) => {
     await editSession(req, async (tx, session) => {
         const now = new Date();
-        if (session.closesAt && session.closesAt <= now) return;
-        if (session.exitReaderId || isReaderGroupScope(session.roomKey)) {
-            throw new RequestError(409, 'Close the list with the configured exit reader');
-        }
+        if (sessionStatus(session, now) !== 'open') return;
         await tx.attendanceSession.update({
             where: { id: session.id }, data: { manualClosedAt: now },
         });

@@ -169,6 +169,37 @@ export async function chooseAttendanceLesson(scanId: string, key: string): Promi
   throw new Error("Nie udało się odczytać wyniku wyboru zajęć.");
 }
 
+export interface AttendanceOpeningOptions {
+  attendanceOpenMinutes: number;
+  attendanceCutoffMinutes: number;
+  readerGroups: { id: number; name: string }[];
+}
+
+export async function fetchAttendanceOpeningOptions(signal: AbortSignal): Promise<AttendanceOpeningOptions> {
+  const response = await fetch("/api/attendance/opening-options", {
+    credentials: "include", cache: "no-store", signal,
+  });
+  if (!response.ok) throw new Error(await getErrorText(response));
+  return response.json();
+}
+
+export async function openAttendanceSession(
+  lessonId: string,
+  lessonStart: string,
+  readerGroupId: number | null,
+): Promise<LessonAttendanceList> {
+  const response = await fetch("/api/attendance/sessions", {
+    method: "POST", credentials: "include", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ lessonId, lessonStart, readerGroupId }),
+  });
+  if (!response.ok) {
+    const error = await response.json().catch(() => null);
+    throw new Error(typeof error?.message === "string" && response.status < 500
+      ? error.message : "Nie udało się otworzyć listy obecności.");
+  }
+  return response.json();
+}
+
 export const closeAttendanceSession = async (
   sessionId: number,
 ): Promise<LessonAttendanceList> => {

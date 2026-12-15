@@ -4,6 +4,7 @@ import "../Registry/AdminRegistry.css";
 import { attendanceStatusLabel, type AttendanceDraft } from "./attendanceDrafts";
 import { downloadAttendanceXlsx } from "./attendanceExport";
 import AttendanceChoices from "./AttendanceChoices";
+import { fetchAttendanceOpeningOptions, type AttendanceOpeningOptions } from "../../services/attendanceService";
 import "./LessonAttendancePanel.css";
 
 interface LessonAttendancePanelProps {
@@ -14,7 +15,9 @@ interface LessonAttendancePanelProps {
   isLoading?: boolean;
   error?: string | null;
   readOnly?: boolean;
-  onOpenList?: () => void;
+  openingWindow?: { from: string; to: string } | null;
+  onOpenList?: (readerGroupId: number | null) => void;
+  onCheckScan?: () => void;
   onCloseList?: () => void;
   onSendList?: () => void;
   onRefresh?: () => void;
@@ -38,7 +41,9 @@ export default function LessonAttendancePanel({
   isLoading = false,
   error = null,
   readOnly = false,
+  openingWindow,
   onOpenList,
+  onCheckScan,
   onCloseList,
   onSendList,
   onRefresh,
@@ -51,14 +56,21 @@ export default function LessonAttendancePanel({
   const [addError, setAddError] = useState(false);
   const [albumInput, setAlbumInput] = useState("");
   const [timeInput, setTimeInput] = useState("");
+  const [openingOptions, setOpeningOptions] = useState<AttendanceOpeningOptions | null>(null);
+  const [openingOptionsError, setOpeningOptionsError] = useState(false);
+  const [selectingGroup, setSelectingGroup] = useState(false);
+  const [selectedGroup, setSelectedGroup] = useState("");
   const addButton = useRef<HTMLButtonElement>(null);
   const albumField = useRef<HTMLInputElement>(null);
+  const readerGroupField = useRef<HTMLSelectElement>(null);
+  const canPrepareOpening = !readOnly && Boolean(lessonId && openingWindow && onOpenList) && draft?.status === "idle";
 
   useEffect(() => {
     setAdding(false);
     setAddError(false);
     setAlbumInput("");
     setTimeInput("");
+    setSelectingGroup(false);
   }, [lessonId, draft?.sessionId, draft?.status]);
 
   useEffect(() => {
@@ -70,6 +82,23 @@ export default function LessonAttendancePanel({
     const timer = window.setTimeout(onRefresh, 3000);
     return () => window.clearTimeout(timer);
   }, [lessonId, draft?.status, isLoading, onRefresh]);
+
+  useEffect(() => {
+    if (!canPrepareOpening) return;
+    const controller = new AbortController();
+    setOpeningOptions(null);
+    setOpeningOptionsError(false);
+    void fetchAttendanceOpeningOptions(controller.signal).then((options) => {
+      if (!controller.signal.aborted) setOpeningOptions(options);
+    }).catch(() => {
+      if (!controller.signal.aborted) setOpeningOptionsError(true);
+    });
+    return () => controller.abort();
+  }, [canPrepareOpening, lessonId]);
+
+  useEffect(() => {
+    if (selectingGroup) readerGroupField.current?.focus();
+  }, [selectingGroup]);
 
   if (!lessonId || !draft) {
     return (
@@ -84,9 +113,30 @@ export default function LessonAttendancePanel({
   const hasList = hasSession || draft.simulated;
   const canEdit = hasSession && !readOnly && draft.status === "open";
   const canAdd = Boolean(canEdit && onAddRow);
-  const canClose = canEdit && !draft.readerGroup && !draft.exitReaderId && Boolean(onCloseList);
+  const canClose = canEdit && Boolean(onCloseList);
   const canSend = hasSession && !readOnly && draft.status === "closed" && Boolean(onSendList);
-  const canCheckScan = draft.status === "idle" && Boolean(onOpenList);
+  const canCheckScan = draft.status === "idle" && Boolean(onCheckScan);
+  const earliest = openingOptions && openingWindow
+    ? Date.parse(openingWindow.from) - openingOptions.attendanceOpenMinutes * 60_000 : NaN;
+  const deadline = openingOptions && openingWindow
+    ? Date.parse(openingWindow.to) - openingOptions.attendanceCutoffMinutes * 60_000 : NaN;
+  const now = Date.now();
+  const canOpen = canPrepareOpening && Boolean(draft.loadedAt) && earliest <= now && now < deadline;
+  const showGroupPicker = canOpen && selectingGroup && Boolean(openingOptions?.readerGroups.length);
+  let statusLabel = attendanceStatusLabel[draft.status];
+  if (canPrepareOpening && openingOptions) {
+    if (now >= deadline) statusLabel = "Zapis zakończony";
+    else if (now < earliest) statusLabel = `Otwarcie od ${activityFormat.format(new Date(earliest))}`;
+  }
+  const startOpening = () => {
+    if (!canOpen || !onOpenList || !openingOptions) return;
+    const { readerGroups } = openingOptions;
+    if (!readerGroups.length) onOpenList(null);
+    else {
+      setSelectedGroup(readerGroups.length === 1 ? String(readerGroups[0].id) : "");
+      setSelectingGroup(true);
+    }
+  };
   const lessonSummary = layout === "page" ? [draft.title, draft.room, draft.group && `Grupa ${draft.group}`].filter(Boolean).join(" · ") : "";
   const closeForm = () => {
     setAdding(false);
@@ -116,7 +166,7 @@ export default function LessonAttendancePanel({
           <h2>Lista obecności</h2>
           {lessonTitle && <p className="lesson-attendance__lesson">{lessonTitle}</p>}
           <div className="lesson-attendance__summary">
-            <span className="lesson-attendance__status" data-status={draft.status}>{attendanceStatusLabel[draft.status]}</span>
+            <span className="lesson-attendance__status" data-status={draft.status}>{statusLabel}</span>
             {draft.simulated && <span className="lesson-attendance__status">Symulacja Kantecha</span>}
             {hasList && <span>Wpisy · {draft.rows.length}</span>}
           </div>
@@ -136,7 +186,7 @@ export default function LessonAttendancePanel({
       <div className="lesson-attendance__body" aria-busy={isLoading && !draft.loadedAt}>
         {!readOnly && <AttendanceChoices />}
         {lessonSummary && <p className="lesson-attendance__context">{lessonSummary}</p>}
-        {canEdit && draft.readerGroup && <p className="lesson-attendance__context">Zamknięcie listy po odbiciu na wyjściu z grupy.</p>}
+        {canEdit && draft.readerGroup && <p className="lesson-attendance__context">Listę możesz też zamknąć kartą na wyjściu z grupy.</p>}
         {canEdit && !draft.readerGroup && draft.exitReaderId && (
           <p className="lesson-attendance__context">{draft.doorId === draft.exitReaderId
             ? `Czytnik ${draft.doorId} · zamknięcie po minucie od otwarcia.`
@@ -176,6 +226,32 @@ export default function LessonAttendancePanel({
           </div>
         )}
 
+        {showGroupPicker && (
+          <form className="lesson-attendance__composer lesson-attendance__open-form" onSubmit={(event) => {
+            event.preventDefault();
+            if (!isLoading && selectedGroup) onOpenList?.(selectedGroup === "none" ? null : Number(selectedGroup));
+          }}>
+            <div className="lesson-attendance__fields lesson-attendance__fields--single">
+              <label>Grupa RCP
+                <select ref={readerGroupField} required value={selectedGroup} disabled={isLoading}
+                  onChange={(event) => setSelectedGroup(event.target.value)}>
+                  <option value="" disabled>Wybierz grupę</option>
+                  {openingOptions?.readerGroups.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+                  <option value="none">Bez czytników</option>
+                </select>
+              </label>
+            </div>
+            <div className="lesson-attendance__composer-actions">
+              <button type="button" className="admin-button admin-button--ghost admin-button--small"
+                disabled={isLoading} onClick={() => setSelectingGroup(false)}>Anuluj</button>
+              <button type="submit" className="admin-button admin-button--primary admin-button--small"
+                disabled={isLoading || !selectedGroup}>Otwórz listę</button>
+            </div>
+          </form>
+        )}
+        {canPrepareOpening && openingOptionsError && <p className="lesson-attendance__feedback" role="alert">
+          Nie udało się sprawdzić, czy można otworzyć listę. Otwórz panel ponownie.
+        </p>}
         {error && !addError && <p className="lesson-attendance__feedback" role="alert">{error}</p>}
         {isLoading && !draft.loadedAt ? (
           <p className="lesson-attendance__empty" role="status">Wczytywanie listy obecności…</p>
@@ -214,7 +290,7 @@ export default function LessonAttendancePanel({
         )}
       </div>
 
-      {(hasList || canCheckScan) && (
+      {(hasList || canCheckScan || canOpen) && (
         <footer className="lesson-attendance__footer">
           {(draft.sentAt || draft.truncated) && <span className="lesson-attendance__context">
             {draft.sentAt && `Wysłano ${activityFormat.format(new Date(draft.sentAt))}`}
@@ -226,7 +302,9 @@ export default function LessonAttendancePanel({
               <FaDownload aria-hidden="true" /> Pobierz XLSX
             </button>}
             {canCheckScan && <button type="button" className="admin-button admin-button--secondary admin-button--small"
-              disabled={isLoading} onClick={onOpenList}>Sprawdź odbicie</button>}
+              disabled={isLoading} onClick={onCheckScan}>Sprawdź odbicie</button>}
+            {canOpen && !showGroupPicker && <button type="button" className="admin-button admin-button--primary admin-button--small"
+              disabled={isLoading} onClick={startOpening}>Otwórz listę</button>}
             {canClose && <button type="button" className="admin-button admin-button--secondary admin-button--small"
               disabled={isLoading} onClick={onCloseList}>Zamknij listę</button>}
             {canSend && <button type="button" className="admin-button admin-button--primary admin-button--small"

@@ -18,6 +18,25 @@ export async function lockReaderConfiguration(tx: Prisma.TransactionClient) {
     await lockRoom(tx, 'planqr:reader-pairs');
 }
 
+export async function lockLecturerAttendance(tx: Prisma.TransactionClient, login: string) {
+    await lockRoom(tx, JSON.stringify(['lecturer-attendance', login]));
+}
+
+export async function lessonsAvailableInRoom(
+    tx: Prisma.TransactionClient, login: string, roomKey: string, lessons: Lesson[],
+) {
+    if (!lessons.length) return lessons;
+    const assigned = await tx.attendanceSession.findMany({
+        where: {
+            ownerLogin: login, roomKey: { not: roomKey }, voided: false,
+            OR: lessons.map(({ id, start }) => ({ lessonId: id, lessonStart: new Date(start) })),
+        },
+        select: { lessonId: true, lessonStart: true },
+    });
+    const assignedKeys = new Set(assigned.map(({ lessonId, lessonStart }) => JSON.stringify([lessonId, lessonStart.toISOString()])));
+    return lessons.filter(({ id, start }) => !assignedKeys.has(JSON.stringify([id, start])));
+}
+
 export function readCandidates(scan: AttendanceScan): Lesson[] {
     return lessonSchema.array().parse(scan.candidates ?? []);
 }
@@ -245,15 +264,17 @@ export async function resolvePendingScans() {
         const eligible = isLecturer && scan.rulesVersion === ATTENDANCE_RULES_VERSION
             ? candidates.filter(({ end }) => +scan.occurredAt < attendanceDeadline(end, scan.attendanceCutoffMinutes))
             : candidates;
-        const resolution = isLecturer
-            ? eligible.length > 1 ? 'choose_lesson' : eligible.length ? 'matched'
-                : candidates.length ? 'attendance_cutoff' : 'no_match'
-            : eligible.length ? 'matched' : 'no_match';
         await attendanceDb.$transaction(async (tx) => {
             await lockRoom(tx, scan.roomKey);
+            if (isLecturer) await lockLecturerAttendance(tx, scan.login);
+            const available = isLecturer ? await lessonsAvailableInRoom(tx, scan.login, scan.roomKey, eligible) : eligible;
+            const resolution = available.length > 1 && isLecturer ? 'choose_lesson'
+                : available.length ? 'matched'
+                : eligible.length ? 'room_in_use'
+                : isLecturer && candidates.length ? 'attendance_cutoff' : 'no_match';
             const updated = await tx.attendanceScan.updateMany({
                 where: { id: scan.id, resolution: 'pending' },
-                data: { resolution, candidates: eligible, retryAt: null },
+                data: { resolution, candidates: available, retryAt: null },
             });
             if (!updated.count) return;
             await projectRoom(tx, scan.roomKey);

@@ -463,6 +463,44 @@ async function browserSmoke(api, simulator, password, directory, simulatedStuden
             assert.ok(await logWrapper.evaluate((element) => element.scrollWidth <= element.clientWidth + 1));
         }
         console.log('Browser monitor, LDAP session, XLSX download and audit filters passed.');
+
+        const browserNow = Date.now();
+        const browserLesson = {
+            teacher: 'test-teacher', id: 9465, title: 'Ręczne otwarcie listy', room: 'TEST 201',
+            start: new Date(browserNow - 120_000).toISOString(),
+            end: new Date(browserNow + 3_600_000).toISOString(),
+        };
+        assert.ok((await request(simulator + '/test/schedule', { json: [browserLesson] })).ok);
+        await page.unroute(/\/api\/schedule\?kind=worker/);
+        await page.unroute(/\/api\/attendance\/list\?/);
+        await page.route(/\/api\/schedule\?kind=worker/, (route) => route.fulfill({ json: [browserLesson] }));
+        await page.clock.setFixedTime(new Date(browserNow - 30 * 60_000));
+        await page.setViewportSize({ width: 390, height: 720 });
+        await page.goto(url + '/lecturerPlan');
+        await page.getByRole('button', { name: /Ręczne otwarcie listy/ }).click();
+        await page.getByRole('button', { name: 'Panel obecności', exact: true }).click();
+        const manualPanel = page.locator('.lesson-attendance');
+        const openButton = manualPanel.getByRole('button', { name: 'Otwórz listę', exact: true });
+        await manualPanel.getByText(/^Otwarcie od /).waitFor();
+        assert.equal(await openButton.count(), 0);
+
+        await page.clock.setFixedTime(new Date(browserNow));
+        const groupPicker = manualPanel.getByRole('combobox', { name: 'Grupa RCP' });
+        for (const width of [390, 2560, 3840]) {
+            await page.setViewportSize({ width, height: width === 390 ? 720 : 1440 });
+            await openButton.click();
+            await groupPicker.waitFor();
+            assert.ok(await manualPanel.evaluate((element) => element.scrollWidth <= element.clientWidth + 1));
+            await manualPanel.getByRole('button', { name: 'Anuluj', exact: true }).click();
+        }
+        await openButton.click();
+        await groupPicker.selectOption('none');
+        await openButton.click();
+        await manualPanel.getByText('Lista otwarta', { exact: true }).waitFor();
+        await manualPanel.getByRole('button', { name: 'Zamknij listę', exact: true }).click();
+        await manualPanel.getByText('Lista zamknięta', { exact: true }).waitFor();
+        await manualPanel.getByRole('button', { name: 'Pobierz XLSX', exact: true }).waitFor();
+        console.log('Lecturer opens and closes their own list from the timetable on mobile and wide screens.');
     } finally {
         await browser.close();
         await stop(preview);
@@ -752,9 +790,6 @@ async function main() {
         assert.equal((await request(api + '/api/attendance/sessions/' + opened.sessionId + '/close', {
             json: {}, headers: lecturer,
         })).status, 404);
-        assert.equal((await request(api + '/api/attendance/sessions/' + opened.sessionId + '/close', {
-            json: {}, headers,
-        })).status, 409);
         assert.ok((await live()).events.some((item) => item.outcome === 'unknown_card' && item.label === 'WISYNC_999'));
         console.log('30-minute boundary, recovery after schedule failure, isolation by reader, deduplication and owner access passed.');
 
@@ -1060,7 +1095,6 @@ async function main() {
         assert.deepEqual(groupList.students.map(({ username, givenName, surname, albumNumber }) =>
             [username, givenName, surname, albumNumber]), [['s123456', 'Łucja', 'Żak', '123456'], ['lecturer-two', 'Testowy', 'Drugi', '']]);
         assert.equal((await request(groupsUrl + '/' + groupId, { method: 'DELETE', headers })).status, 409);
-        assert.equal((await request(api + '/api/attendance/sessions/' + groupList.sessionId + '/close', { headers, json: {} })).status, 409);
         await emit('WISYNC_1', at(-460), '49703');
         await emit('WISYNC_1', at(-450), '49704');
         const groupClosed = await waitFor('opening lecturer closes at the other RCP exit', async () => {
@@ -1121,6 +1155,56 @@ async function main() {
         await waitFor('tap at the configured deadline is excluded', async () =>
             (await live()).events.some(({ label, outcome, occurredAt }) =>
                 label === 's22222' && outcome === 'no_session' && occurredAt === at(-20)));
+
+        const manualNow = Date.now();
+        const manualLesson = (id, beginsInMinutes, endsInMinutes, students = []) => ({
+            ...event(id, 0, 0, '201', students),
+            start: new Date(manualNow + beginsInMinutes * 60_000).toISOString(),
+            end: new Date(manualNow + endsInMinutes * 60_000).toISOString(),
+        });
+        const manual = manualLesson(9460, 2, 120, ['68001']);
+        const tooEarly = manualLesson(9461, 25, 135);
+        const afterCutoff = manualLesson(9462, -60, 30);
+        const competing = manualLesson(9463, 5, 120);
+        assert.ok((await request(simulator + '/test/schedule', { json: [manual, tooEarly, afterCutoff, competing] })).ok);
+        const openingOptions = api + '/api/attendance/opening-options';
+        assert.equal((await request(openingOptions)).status, 401);
+        assert.equal((await request(openingOptions, { headers: student })).status, 403);
+        const ownOptions = await (await request(openingOptions, { headers: lecturer })).json();
+        assert.equal(ownOptions.attendanceCutoffMinutes, 75);
+        assert.ok(ownOptions.readerGroups.some(({ id }) => id === groupId));
+        const sessionsUrl = api + '/api/attendance/sessions';
+        const openManual = (lesson, authorized = headers, selectedGroup = groupId) => request(sessionsUrl, {
+            headers: authorized, json: { lessonId: String(lesson.id), lessonStart: lesson.start, readerGroupId: selectedGroup },
+        });
+        assert.equal((await openManual(manual, {})).status, 401);
+        assert.equal((await openManual(manual, student)).status, 403);
+        assert.equal((await openManual(manual, lecturer)).status, 404);
+        assert.equal((await openManual(tooEarly)).status, 409);
+        assert.equal((await openManual(afterCutoff)).status, 409);
+        const attempts = await Promise.all([openManual(manual), openManual(manual)]);
+        assert.deepEqual(attempts.map(({ status }) => status).sort(), [200, 201]);
+        const manualList = await attempts[0].json();
+        assert.equal((await attempts[1].json()).sessionId, manualList.sessionId);
+        assert.equal(manualList.readerGroup, true);
+        assert.equal((await openManual(competing)).status, 409);
+        await emit('s68001', new Date(Math.ceil(Date.now() / 1000) * 1000).toISOString(), '49704');
+        await waitFor('student card joins the list opened from the lecturer panel', async () => {
+            const value = await (await list(9460)).json();
+            return value.students.some(({ username }) => username === 's68001');
+        });
+        const closeManual = (authorized) => request(sessionsUrl + '/' + manualList.sessionId + '/close', {
+            headers: authorized, method: 'POST',
+        });
+        assert.equal((await closeManual(lecturer)).status, 404);
+        const closedManually = await (await closeManual(headers)).json();
+        assert.equal(closedManually.status, 'closed');
+        assert.deepEqual(closedManually.students.map(({ username }) => username), ['s68001']);
+        const retry = await (await openManual(manual, headers, null)).json();
+        assert.equal(retry.sessionId, manualList.sessionId);
+        assert.equal(retry.status, 'closed');
+        console.log('Manual opening enforces ownership and time limits and supports card attendance and manual closing.');
+
         assert.equal((await request(groupsUrl + '/' + groupId, { method: 'DELETE', headers })).status, 204);
         console.log('RCP discovery and configuration, shared attendance, LDAP names, owner-only close and automatic deadline passed.');
 

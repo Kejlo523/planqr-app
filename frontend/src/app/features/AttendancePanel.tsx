@@ -169,7 +169,7 @@ export default function AttendancePanel() {
           draft={draft}
           isLoading={isLoading}
           error={error}
-          onOpenList={() => {
+          onCheckScan={() => {
             void loadAttendance(draft.status === "open" ? draft.sessionId : null);
           }}
           onCloseList={() => void closeCurrentSession()}

@@ -273,7 +273,7 @@ test('a lecturer opening attempt is rejected exactly at the configured attendanc
     assert.equal(buildTimeline([beforeCutoff], new Map()).outcomes.get('before-cutoff'), 'opened');
 });
 
-test('paired attendance uses the opening reader, keeps one row and closes only at the assigned exit', () => {
+test('paired attendance keeps one row and supports the assigned exit or manual closing', () => {
     const tap = (id, at, login, readerId = '49919', readerDirection = 'ENTRY') => ({
         ...scan(id, time(at), login, login === 'lecturer' ? [lesson] : []),
         readerId, readerDirection, exitReaderId: '49921',
@@ -300,6 +300,11 @@ test('paired attendance uses the opening reader, keeps one row and closes only a
     const closed = buildTimeline([...taps, tap('close', '11:05:00', 'lecturer', '49921', 'EXIT')], new Map());
     assert.equal([...closed.sessions.values()][0].closesAt.toISOString(), time('11:05:00'));
     assert.equal(closed.outcomes.get('close'), 'closed');
+    const manualEnd = time('10:05:00');
+    const fromPanel = buildTimeline([...taps, tap('late', '10:06:00', 'n11111')],
+        new Map([[first.key, new Date(manualEnd)]]));
+    assert.equal(fromPanel.sessions.get(first.key).closesAt.toISOString(), manualEnd);
+    assert.equal(fromPanel.outcomes.get('late'), 'no_session');
 });
 
 test('one reader closes only for the lecturer at least 60 seconds after opening', () => {

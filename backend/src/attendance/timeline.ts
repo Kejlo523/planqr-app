@@ -61,6 +61,7 @@ const READER_DEBOUNCE = 3_000;
 const SINGLE_READER_CLOSE_DELAY = 60_000;
 
 export const ATTENDANCE_RULES_VERSION = 2;
+export const MANUAL_ATTENDANCE_OPEN = 'manual_open';
 export const DEFAULT_ATTENDANCE_CUTOFF_MINUTES = 30;
 export const DEFAULT_ATTENDANCE_OPEN_MINUTES = 15;
 export const attendanceDeadline = (end: string, minutes = DEFAULT_ATTENDANCE_CUTOFF_MINUTES) =>
@@ -239,7 +240,7 @@ export function buildTimeline(scans: Scan[], manualCloses: ReadonlyMap<string, D
             ? eligible.find(({ key }) => key === scan.selectedKey)
             : eligible.length === 1 ? eligible[0] : undefined;
         if (!lesson) {
-            const noLesson = scan.resolution === 'pending' || scan.resolution === 'attendance_cutoff'
+            const noLesson = ['pending', 'attendance_cutoff', 'room_in_use'].includes(scan.resolution)
                 ? scan.resolution : 'no_match';
             outcomes.set(scan.id, eligible.length > 1 ? 'choose_lesson' : noLesson);
             continue;
@@ -249,10 +250,9 @@ export function buildTimeline(scans: Scan[], manualCloses: ReadonlyMap<string, D
             outcomes.set(scan.id, 'already_closed');
             continue;
         }
-        const plannedEnd = new Date(endOfAttendance(lesson.end));
+        const plannedEnd = !currentRules && scan.exitReaderId ? null : new Date(endOfAttendance(lesson.end));
         const manualEnd = manualCloses.get(key);
-        const closesAt = !currentRules && scan.exitReaderId ? null
-            : manualEnd && manualEnd < plannedEnd ? manualEnd : plannedEnd;
+        const closesAt = manualEnd && (!plannedEnd || manualEnd < plannedEnd) ? manualEnd : plannedEnd;
         active = { key, lesson, opener: scan, openedAt: new Date(at), closesAt, members: new Map() };
         previousTap.set(tapKey, at);
         sessions.set(key, active);

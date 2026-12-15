@@ -40,6 +40,7 @@ import {
   closeAttendanceSession,
   fetchAttendanceNotifications,
   fetchLessonAttendanceList,
+  openAttendanceSession,
   removeAttendanceSessionUser,
   sendAttendanceSession,
 } from "../services/attendanceService";
@@ -1397,6 +1398,24 @@ export default function LecturerCalendar() {
     void loadAttendanceForLesson(selectedLesson, null);
   };
 
+  const handleAttendanceOpenList = async (readerGroupId: number | null) => {
+    if (!selectedLesson || isAdminPreviewMode || isAttendanceLoading) return;
+    const attendanceWindow = getAttendanceWindow(selectedLesson);
+    if (!attendanceWindow) return;
+
+    setIsAttendanceLoading(true);
+    setAttendanceError(null);
+    try {
+      const attendanceList = await openAttendanceSession(selectedLesson.id, attendanceWindow.from, readerGroupId);
+      updateAttendanceDraft((current) => applyAttendanceListToDraft(current, attendanceList));
+      if (attendanceList.status === "open") pushToast("Lista obecności została otwarta.", "success");
+    } catch (error) {
+      setAttendanceError(error instanceof Error ? error.message : "Nie udało się otworzyć listy obecności.");
+    } finally {
+      setIsAttendanceLoading(false);
+    }
+  };
+
   const handleAttendanceCloseList = async () => {
     if (!selectedLesson || !currentAttendanceDraft?.sessionId) {
       return;
@@ -1791,7 +1810,9 @@ export default function LecturerCalendar() {
         currentAttendanceDraft ??
         createAttendanceDraft(selectedLesson.id, selectedLesson.room)
       }
-      onOpenList={() => {
+      openingWindow={getAttendanceWindow(selectedLesson)}
+      onOpenList={(groupId) => void handleAttendanceOpenList(groupId)}
+      onCheckScan={() => {
         void loadAttendanceForLesson(
           selectedLesson,
           currentAttendanceDraft?.status === "open"

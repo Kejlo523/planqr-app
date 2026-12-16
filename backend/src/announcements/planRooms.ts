@@ -30,6 +30,10 @@ export function parsePlanRoom(value: string): PlanRoom | null {
 /** Case-insensitive key used to compare faculty, building and room names. */
 export const planKey = (value: string) => normalizeSpaces(value).toLocaleLowerCase('pl-PL');
 
+/** The plan lists remote classes as the room `Z- Zajęcia zdalne`; it is not a faculty with tablets. */
+const isRemoteClassPlaceholder = (room: PlanRoom) =>
+    room.building === 'Z' && /^zaj[eę]cia zdalne$/i.test(room.room);
+
 export type RoomSearch = (query: string) => Promise<string[]>;
 
 export const planRoomSearch = (scheduleUrl: string): RoomSearch => async (query) => {
@@ -71,7 +75,7 @@ export async function crawlPlanRooms(search: RoomSearch, options: { pauseMs?: nu
         }
         if (options.pauseMs) await new Promise((resolve) => setTimeout(resolve, options.pauseMs));
     }
-    const parsed = [...rooms].flatMap((room) => parsePlanRoom(room) ?? []);
+    const parsed = [...rooms].flatMap((room) => parsePlanRoom(room) ?? []).filter((room) => !isRemoteClassPlaceholder(room));
     return { rooms: parsed.sort((a, b) => a.id.localeCompare(b.id, 'pl-PL', { numeric: true })), queries };
 }
 

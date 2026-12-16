@@ -112,3 +112,10 @@ test('only allowed addresses and ranges may use the API', () => {
     assert.equal(isAddressAllowed('unknown', allowed), false);
     assert.equal(isAddressAllowed('10.0.0.1', []), false);
 });
+
+test('the plan crawl leaves out the remote classes placeholder', async () => {
+    const all = ['Z- Zajęcia zdalne', 'Z- Zajecia zdalne', 'WI WI1- 308', 'WIMiM WM- Zajęcia zdalne'];
+    const search = async (query) => all.filter((room) => room.toLowerCase().includes(query.toLowerCase()));
+    const { rooms } = await crawlPlanRooms(search);
+    assert.deepEqual(rooms.map(({ id }) => id), ['WI WI1- 308', 'WIMiM WM- Zajęcia zdalne']);
+});

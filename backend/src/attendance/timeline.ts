@@ -31,6 +31,7 @@ export interface Scan {
     candidates: Lesson[];
     selectedKey: string | null;
     resolution: string;
+    outcome?: string;
     rulesVersion?: number;
     attendanceCutoffMinutes?: number;
     attendanceOpenMinutes?: number;
@@ -62,6 +63,7 @@ const SINGLE_READER_CLOSE_DELAY = 60_000;
 
 export const ATTENDANCE_RULES_VERSION = 2;
 export const MANUAL_ATTENDANCE_OPEN = 'manual_open';
+export const MANUAL_ATTENDANCE_CLOSE = 'manual_close';
 export const DEFAULT_ATTENDANCE_CUTOFF_MINUTES = 30;
 export const DEFAULT_ATTENDANCE_OPEN_MINUTES = 15;
 export const attendanceDeadline = (end: string, minutes = DEFAULT_ATTENDANCE_CUTOFF_MINUTES) =>
@@ -86,11 +88,16 @@ export function sameLesson(left: Lesson, right: Lesson) {
 export const readerGroupScope = (id: number) => `group:${id}`;
 export const isReaderGroupScope = (scope: string) => scope.startsWith('group:');
 
-export function buildTimeline(scans: Scan[], manualCloses: ReadonlyMap<string, Date>) {
+export function buildTimeline(
+    scans: Scan[], legacyManualCloses: ReadonlyMap<string, Date>, sentSessions: ReadonlyMap<string, Date> = new Map(),
+) {
     const sessions = new Map<string, Session>();
     const outcomes = new Map<string, string>();
     const previousTap = new Map<string, number>();
     let active: Session | undefined;
+    let openedAt = 0;
+    const panelOrder = (scan: Scan) => scan.resolution === MANUAL_ATTENDANCE_CLOSE ? 0
+        : scan.resolution === MANUAL_ATTENDANCE_OPEN ? 1 : 2;
 
     const events = scans.flatMap((scan) => scan.selectedAt && +scan.selectedAt > +scan.occurredAt
         ? [
@@ -98,7 +105,8 @@ export function buildTimeline(scans: Scan[], manualCloses: ReadonlyMap<string, D
             { scan, at: +scan.selectedAt, intentOnly: false },
         ]
         : [{ scan, at: +scan.occurredAt, intentOnly: false }])
-        .sort((a, b) => a.at - b.at || (a.scan.readerDirection ?? '').localeCompare(b.scan.readerDirection ?? '')
+        .sort((a, b) => a.at - b.at || panelOrder(a.scan) - panelOrder(b.scan)
+            || (a.scan.readerDirection ?? '').localeCompare(b.scan.readerDirection ?? '')
             || Number(Boolean(b.scan.isLecturer)) - Number(Boolean(a.scan.isLecturer)) || a.scan.id.localeCompare(b.scan.id));
 
     for (const { scan, at, intentOnly } of events) {
@@ -112,6 +120,26 @@ export function buildTimeline(scans: Scan[], manualCloses: ReadonlyMap<string, D
             }
             continue;
         }
+        if (scan.resolution === MANUAL_ATTENDANCE_CLOSE) {
+            if (active && active.opener.login === scan.login && active.key === scan.selectedKey) {
+                active.closesAt = new Date(at);
+                active = undefined;
+                outcomes.set(scan.id, 'closed');
+            } else {
+                outcomes.set(scan.id, 'already_closed');
+            }
+            continue;
+        }
+        // Historical taps rejected before reopening was supported must not reopen lists on replay.
+        if (scan.outcome === 'already_closed') {
+            outcomes.set(scan.id, 'already_closed');
+            continue;
+        }
+        const fromPanel = scan.resolution === MANUAL_ATTENDANCE_OPEN;
+        if (fromPanel && active) {
+            outcomes.set(scan.id, 'room_in_use');
+            continue;
+        }
         const owner = active?.opener.login === scan.login;
         const currentSession = active?.opener.rulesVersion === ATTENDANCE_RULES_VERSION;
         const grouped = isReaderGroupScope(scan.roomKey);
@@ -120,7 +148,7 @@ export function buildTimeline(scans: Scan[], manualCloses: ReadonlyMap<string, D
                 : active?.opener.exitReaderId === scan.readerId && active.opener.readerId === scan.readerId);
         const tapKey = scan.readerDirection ? JSON.stringify([scan.readerId, scan.login]) : scan.alias;
         const previous = previousTap.get(tapKey);
-        if (!singleReaderClose && previous !== undefined && at - previous < READER_DEBOUNCE) {
+        if (!fromPanel && !singleReaderClose && previous !== undefined && at - previous < READER_DEBOUNCE) {
             outcomes.set(scan.id, 'repeat_tap');
             continue;
         }
@@ -183,7 +211,7 @@ export function buildTimeline(scans: Scan[], manualCloses: ReadonlyMap<string, D
                 continue;
             }
             const exitReaderId = active.opener.exitReaderId;
-            if (singleReaderClose && at - active.openedAt.getTime() < SINGLE_READER_CLOSE_DELAY) {
+            if (singleReaderClose && at - openedAt < SINGLE_READER_CLOSE_DELAY) {
                 outcomes.set(scan.id, 'close_too_soon');
                 continue;
             }
@@ -246,15 +274,22 @@ export function buildTimeline(scans: Scan[], manualCloses: ReadonlyMap<string, D
             continue;
         }
         const key = JSON.stringify([scan.roomKey, scan.login, lesson.key]);
-        if (sessions.has(key)) {
+        const existing = sessions.get(key);
+        const sentAt = sentSessions.get(key);
+        if ((existing && !currentRules) || (sentAt && at >= +sentAt)) {
             outcomes.set(scan.id, 'already_closed');
             continue;
         }
         const plannedEnd = !currentRules && scan.exitReaderId ? null : new Date(endOfAttendance(lesson.end));
-        const manualEnd = manualCloses.get(key);
-        const closesAt = manualEnd && (!plannedEnd || manualEnd < plannedEnd) ? manualEnd : plannedEnd;
-        active = { key, lesson, opener: scan, openedAt: new Date(at), closesAt, members: new Map() };
-        previousTap.set(tapKey, at);
+        const manualEnd = legacyManualCloses.get(key);
+        const closesAt = manualEnd && (at < +manualEnd || (!existing && at === +manualEnd))
+            && (!plannedEnd || manualEnd < plannedEnd)
+            ? manualEnd : plannedEnd;
+        active = existing ?? { key, lesson, opener: scan, openedAt: new Date(at), closesAt, members: new Map() };
+        active.closesAt = closesAt;
+        active.ambiguousFrom = undefined;
+        openedAt = at;
+        if (!fromPanel) previousTap.set(tapKey, at);
         sessions.set(key, active);
         outcomes.set(scan.id, 'opened');
     }

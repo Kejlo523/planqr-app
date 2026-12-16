@@ -1,7 +1,10 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const { createServer } = require('node:http');
-const { ATTENDANCE_RULES_VERSION, buildTimeline, isLessonOpenableAt, openableLessons, sameLesson } = require('../dist/attendance/timeline');
+const {
+    ATTENDANCE_RULES_VERSION, MANUAL_ATTENDANCE_OPEN, MANUAL_ATTENDANCE_CLOSE,
+    buildTimeline, isLessonOpenableAt, openableLessons, sameLesson,
+} = require('../dist/attendance/timeline');
 const { parseReaderSnapshot, parseSmartServiceDoors, parseSmartServiceDoorState, SmartService } = require('../dist/attendance/smartService');
 const { parseCampusTime } = require('../dist/attendance/scheduleTime');
 const { cardAliasKeys, normalizeCardAlias, normalizeCardLogin } = require('../dist/attendance/cardAlias');
@@ -338,6 +341,66 @@ test('one reader closes only for the lecturer at least 60 seconds after opening'
     assert.equal(outcomes.get('after-close'), 'no_session');
     assert.equal(session.closesAt.toISOString(), time('10:01:00'));
     assert.deepEqual([...session.members.keys()], ['n57796']);
+});
+
+test('cards and the panel can reopen the same list repeatedly, keeping its attendance and ignoring taps between openings', () => {
+    const roomKey = 'group:1';
+    const key = JSON.stringify([roomKey, 'lecturer', lesson.key]);
+    const tap = (id, at, login = 'lecturer') => ({
+        ...scan(id, time(at), login, login === 'lecturer' ? [lesson] : []),
+        roomKey, readerDirection: 'ENTRY', exitReaderId: '49919', rulesVersion: ATTENDANCE_RULES_VERSION,
+    });
+    const events = [
+        tap('card-open', '10:00:00'),
+        tap('first-student', '10:00:10', 'first'),
+        { ...tap('panel-close', '10:00:40'), resolution: MANUAL_ATTENDANCE_CLOSE, selectedKey: key },
+        tap('outside', '10:00:41', 'outside'),
+        tap('card-reopen', '10:00:45'),
+        tap('second-student', '10:00:50', 'second'),
+        tap('too-soon-after-reopening', '10:01:00'),
+        tap('card-close', '10:01:45'),
+        { ...tap('panel-reopen', '10:01:46'), resolution: MANUAL_ATTENDANCE_OPEN, selectedKey: lesson.key },
+        tap('first-student-again', '10:01:55', 'first'),
+        { ...tap('second-panel-close', '10:02:00'), resolution: MANUAL_ATTENDANCE_CLOSE, selectedKey: key },
+    ];
+    const { sessions, outcomes } = buildTimeline(events.reverse(), new Map());
+    assert.equal(sessions.size, 1);
+    const session = sessions.get(key);
+    assert.equal(session.openedAt.toISOString(), start);
+    assert.equal(session.closesAt.toISOString(), time('10:02:00'));
+    assert.deepEqual([...session.members.keys()], ['first', 'second']);
+    assert.equal(session.members.get('first').count, 1);
+    assert.equal(outcomes.get('panel-close'), 'closed');
+    assert.equal(outcomes.get('outside'), 'no_session');
+    assert.equal(outcomes.get('card-reopen'), 'opened');
+    assert.equal(outcomes.get('too-soon-after-reopening'), 'close_too_soon');
+    assert.equal(outcomes.get('card-close'), 'closed');
+    assert.equal(outcomes.get('panel-reopen'), 'opened');
+    assert.equal(outcomes.get('second-panel-close'), 'closed');
+});
+
+test('replays a legacy panel closure without reopening from old rejected taps and keeps a sent list closed', () => {
+    const tap = (id, at, extra = {}) => ({
+        ...scan(id, time(at), 'lecturer', [lesson]), rulesVersion: ATTENDANCE_RULES_VERSION,
+        readerDirection: 'ENTRY', exitReaderId: '49919', ...extra,
+    });
+    const key = JSON.stringify(['test-201', 'lecturer', lesson.key]);
+    const manualCloses = new Map([[key, new Date(time('10:01:00'))]]);
+    const events = [
+        tap('open', '10:00:00'),
+        tap('historical-rejection', '10:01:05', { outcome: 'already_closed' }),
+        tap('reopen', '10:02:00'),
+        tap('close', '10:03:00'),
+        tap('after-send', '10:04:00'),
+        tap('past-cutoff', '10:30:00', { resolution: 'attendance_cutoff' }),
+    ];
+    const { sessions, outcomes } = buildTimeline(events, manualCloses, new Map([[key, new Date(time('10:03:20'))]]));
+    assert.equal(sessions.size, 1);
+    assert.equal(sessions.get(key).closesAt.toISOString(), time('10:03:00'));
+    assert.equal(outcomes.get('historical-rejection'), 'already_closed');
+    assert.equal(outcomes.get('reopen'), 'opened');
+    assert.equal(outcomes.get('after-send'), 'already_closed');
+    assert.equal(outcomes.get('past-cutoff'), 'attendance_cutoff');
 });
 
 test('SmartService RCP inventory groups door records by controller and ignores door metadata', () => {

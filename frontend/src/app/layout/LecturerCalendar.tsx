@@ -95,6 +95,7 @@ interface LessonEvent {
   title: string;
   start?: string;
   attendanceStart?: string;
+  attendanceEnd?: string;
   end?: string;
   room?: string;
   login?: string;
@@ -232,6 +233,7 @@ const normalizeLessonEvent = (
   title: String(event.title ?? "Zajęcia"),
   start: typeof event.start === "string" ? event.start : undefined,
   attendanceStart: typeof event.attendanceStart === "string" ? event.attendanceStart : undefined,
+  attendanceEnd: typeof event.attendanceEnd === "string" ? event.attendanceEnd : undefined,
   end: typeof event.end === "string" ? event.end : undefined,
   room: typeof event.room === "string" ? event.room : "",
   login: typeof event.login === "string" ? event.login : "",
@@ -255,6 +257,7 @@ const mapCalendarEvent = (event: EventApi): LessonEvent => ({
   title: event.title,
   start: event.start?.toISOString(),
   attendanceStart: typeof event.extendedProps.attendanceStart === "string" ? event.extendedProps.attendanceStart : undefined,
+  attendanceEnd: typeof event.extendedProps.attendanceEnd === "string" ? event.extendedProps.attendanceEnd : undefined,
   end: event.end?.toISOString(),
   room:
     typeof event.extendedProps.room === "string" ? event.extendedProps.room : "",
@@ -369,8 +372,9 @@ const getAttendanceWindow = (lesson: LessonEvent) => {
   }
 
   const start = new Date(canonicalStart);
-  const end = lesson.end
-    ? new Date(lesson.end)
+  const canonicalEnd = lesson.attendanceEnd ?? lesson.end;
+  const end = canonicalEnd
+    ? new Date(canonicalEnd)
     : new Date(start.getTime() + 90 * 60 * 1000);
 
   if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {

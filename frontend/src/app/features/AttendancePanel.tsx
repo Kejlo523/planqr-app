@@ -14,6 +14,7 @@ import {
   addAttendanceSessionUser,
   closeAttendanceSession,
   fetchLessonAttendanceList,
+  openAttendanceSession,
   removeAttendanceSessionUser,
   sendAttendanceSession,
 } from "../services/attendanceService";
@@ -34,6 +35,9 @@ export default function AttendancePanel() {
   );
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const lessonStart = draft.lessonStart ?? from;
+  const lessonEnd = draft.lessonEnd ?? to;
+  const openingWindow = lessonStart && lessonEnd ? { from: lessonStart, to: lessonEnd } : null;
 
   const applyAttendanceList = (attendanceList: Awaited<ReturnType<typeof fetchLessonAttendanceList>>) => {
     setDraft((current) => attendanceList
@@ -73,6 +77,19 @@ export default function AttendancePanel() {
     setDraft(createAttendanceDraft(lessonId, room));
     void loadAttendance(null);
   }, [lessonId, room, doorId, from, to]);
+
+  const openCurrentSession = async (readerGroupId: number | null) => {
+    if (!lessonId || !lessonStart || isLoading) return;
+    setIsLoading(true);
+    setError(null);
+    try {
+      applyAttendanceList(await openAttendanceSession(lessonId, lessonStart, readerGroupId));
+    } catch (openError) {
+      setError(openError instanceof Error ? openError.message : "Nie udało się otworzyć listy obecności.");
+    } finally {
+      setIsLoading(false);
+    }
+  };
 
   const closeCurrentSession = async () => {
     if (!draft.sessionId) {
@@ -169,6 +186,8 @@ export default function AttendancePanel() {
           draft={draft}
           isLoading={isLoading}
           error={error}
+          openingWindow={canOpenLecturerPlan(session) ? openingWindow : null}
+          onOpenList={(groupId) => void openCurrentSession(groupId)}
           onCheckScan={() => {
             void loadAttendance(draft.status === "open" ? draft.sessionId : null);
           }}

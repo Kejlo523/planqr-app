@@ -11,8 +11,9 @@ import { participantAlbum } from '../attendance/identity';
 import { getSimulationAttendance } from '../attendance/devSimulation';
 import { env } from '../config/env';
 import {
-    ATTENDANCE_RULES_VERSION, MANUAL_ATTENDANCE_OPEN, attendanceDeadline, isLessonOpenableAt,
+    ATTENDANCE_RULES_VERSION, MANUAL_ATTENDANCE_CLOSE, MANUAL_ATTENDANCE_OPEN, attendanceDeadline, isLessonOpenableAt,
     isReaderGroupScope, readerGroupScope,
+    type Lesson,
 } from '../attendance/timeline';
 import {
     MAX_ATTENDANCE_OPEN_MINUTES, readAttendanceCutoffMinutes, readAttendanceOpenMinutes,
@@ -142,6 +143,16 @@ const members = {
 } satisfies Prisma.AttendanceSessionInclude;
 const owner = (req: AuthRequest) => ({ ownerLogin: req.user!.login.trim().toLowerCase(), voided: false });
 
+function storedLesson(session: AttendanceSession): Lesson {
+    const start = session.lessonStart.toISOString();
+    return {
+        key: JSON.stringify([session.lessonId, start]),
+        id: session.lessonId, start, end: session.lessonEnd.toISOString(),
+        title: session.title, group: session.lessonGroup, room: session.roomLabel,
+        teacherName: session.ownerName, teacherScheduleId: session.teacherScheduleId ?? undefined,
+    };
+}
+
 class RequestError extends Error {
     constructor(public status: number, message: string) {
         super(message);
@@ -199,7 +210,7 @@ router.get('/notifications', handle(async (req, res) => {
         where: {
             login: owner(req).ownerLogin,
             isLecturer: true,
-            resolution: { not: MANUAL_ATTENDANCE_OPEN },
+            resolution: { notIn: [MANUAL_ATTENDANCE_OPEN, MANUAL_ATTENDANCE_CLOSE] },
             receivedAt: { gte: sinceInput },
             outcome: { in: ['opened', 'attendance_cutoff'] },
         },
@@ -236,48 +247,59 @@ router.post('/sessions', auditAction('ATTENDANCE', 'Otwarto listę obecności z 
         const start = new Date(lessonStart);
         const occurrence = { ...owner(req), lessonId, lessonStart: start };
         const existing = await attendanceDb.attendanceSession.findFirst({ where: occurrence, include: members });
-        if (existing) {
+        if (existing && sessionStatus(existing) === 'open') {
             res.json(sessionView(existing, await memberProfiles(existing.members)));
             return;
         }
+        if (existing?.sentAt) throw new RequestError(409, 'Wysłana lista obecności jest zamknięta.');
 
-        const source = env.ZUT_ATTENDANCE_SCHEDULE_URL ?? env.ZUT_SCHEDULE_STUDENT_URL;
-        const cards = await attendanceDb.attendanceCard.findMany({
-            where: { login: ownerLogin, scheduleId: { not: null } }, distinct: ['scheduleId'], select: { scheduleId: true },
-        });
-        const requestedLesson = (lesson: { id: string; start: string }) =>
-            lesson.id === lessonId && Date.parse(lesson.start) === +start;
-        const now = new Date();
-        const ownSchedules = new Set(
-            [user.displayName, ...cards.map(({ scheduleId }) => scheduleId)].filter((value): value is string => Boolean(value)),
-        );
-        let lesson;
-        for (const scheduleId of ownSchedules) {
-            lesson = (await findLessons(scheduleId, now, source, MAX_ATTENDANCE_OPEN_MINUTES)).find(requestedLesson);
-            if (lesson) break;
-        }
-        if (!lesson && user.surname) {
-            lesson = (await findLecturerLessons(ownerLogin, {
-                givenName: user.givenName ?? null, surname: user.surname,
-            }, now, source, MAX_ATTENDANCE_OPEN_MINUTES)).find(requestedLesson);
+        let lesson = existing ? storedLesson(existing) : undefined;
+        if (!lesson) {
+            const source = env.ZUT_ATTENDANCE_SCHEDULE_URL ?? env.ZUT_SCHEDULE_STUDENT_URL;
+            const cards = await attendanceDb.attendanceCard.findMany({
+                where: { login: ownerLogin, scheduleId: { not: null } }, distinct: ['scheduleId'], select: { scheduleId: true },
+            });
+            const requestedLesson = (lesson: Lesson) => lesson.id === lessonId && Date.parse(lesson.start) === +start;
+            const now = new Date();
+            const ownSchedules = new Set(
+                [user.displayName, ...cards.map(({ scheduleId }) => scheduleId)].filter((value): value is string => Boolean(value)),
+            );
+            for (const scheduleId of ownSchedules) {
+                lesson = (await findLessons(scheduleId, now, source, MAX_ATTENDANCE_OPEN_MINUTES)).find(requestedLesson);
+                if (lesson) break;
+            }
+            if (!lesson) {
+                lesson = (await findLecturerLessons(ownerLogin, {
+                    givenName: user.givenName ?? null, surname: user.surname ?? null,
+                }, now, source, MAX_ATTENDANCE_OPEN_MINUTES)).find(requestedLesson);
+            }
         }
         if (!lesson) throw new RequestError(404, 'Tych zajęć nie ma teraz w Twoim planie.');
-        const ownLesson = lesson;
-        const roomKey = readerGroupId === null
+        const scheduledLesson = lesson;
+        const requestedRoom = readerGroupId === null
             ? JSON.stringify(['manual-attendance', ownerLogin])
             : readerGroupScope(readerGroupId);
         const result = await attendanceDb.$transaction(async (tx) => {
             await lockReaderConfiguration(tx);
+            const binding = await tx.attendanceSession.findFirst({ where: occurrence, select: { roomKey: true } });
+            const roomKey = binding?.roomKey ?? requestedRoom;
             await lockRoom(tx, roomKey);
             await lockLecturerAttendance(tx, ownerLogin);
             const previous = await tx.attendanceSession.findFirst({ where: occurrence, include: members });
-            if (previous) return { session: previous, created: false };
+            if (previous && sessionStatus(previous) === 'open') return { session: previous, created: false };
+            if (previous?.sentAt) throw new RequestError(409, 'Wysłana lista obecności jest zamknięta.');
+            if (previous && previous.roomKey !== roomKey) {
+                throw new RequestError(409, 'Zmieniono grupę listy obecności. Odśwież panel i spróbuj ponownie.');
+            }
 
-            const reader = readerGroupId === null ? null : await tx.attendanceReader.findFirst({
+            const reader = previous || readerGroupId === null ? null : await tx.attendanceReader.findFirst({
                 where: { groupId: readerGroupId, direction: 'ENTRY' },
                 orderBy: { id: 'asc' },
             });
-            if (readerGroupId !== null && !reader) throw new RequestError(404, 'Wybrana grupa RCP jest niedostępna.');
+            if (!previous && readerGroupId !== null && !reader) {
+                throw new RequestError(404, 'Wybrana grupa RCP jest niedostępna.');
+            }
+            const ownLesson = previous ? storedLesson(previous) : scheduledLesson;
             const openedAt = new Date();
             const [attendanceOpenMinutes, attendanceCutoffMinutes] = await Promise.all([
                 readAttendanceOpenMinutes(tx), readAttendanceCutoffMinutes(tx),
@@ -292,23 +314,27 @@ router.post('/sessions', auditAction('ATTENDANCE', 'Otwarto listę obecności z 
                 where: { roomKey, voided: false, sentAt: null, OR: [{ closesAt: null }, { closesAt: { gt: openedAt } }] },
                 select: { id: true },
             });
-            if (active) throw new RequestError(409, readerGroupId === null
+            if (active) throw new RequestError(409, !isReaderGroupScope(roomKey)
                 ? 'Masz już otwartą listę ręczną.'
                 : 'Ta grupa RCP ma już otwartą listę.');
 
-            await tx.attendanceScan.create({ data: {
+            const opening = await tx.attendanceScan.create({ data: {
                 id: randomUUID(), alias: ownerLogin, login: ownerLogin, name: user.displayName || ownerLogin,
-                roomKey, readerId: reader?.id ?? '', exitReaderId: reader?.singleReader ? reader.id : reader?.exitReaderId,
+                roomKey, readerId: previous?.readerId ?? reader?.id ?? '',
+                exitReaderId: previous ? previous.exitReaderId : reader?.singleReader ? reader.id : reader?.exitReaderId,
                 buildingId: reader?.buildingId ?? '', roomNumber: reader?.roomNumber ?? '',
                 roomLabel: ownLesson.room || reader?.label || '', isLecturer: true,
                 scheduleId: ownLesson.teacherScheduleId, occurredAt: openedAt,
                 rulesVersion: ATTENDANCE_RULES_VERSION, attendanceOpenMinutes, attendanceCutoffMinutes,
                 candidates: [ownLesson], selectedKey: ownLesson.key, resolution: MANUAL_ATTENDANCE_OPEN,
-            } });
+            }, select: { id: true } });
             await projectRoom(tx, roomKey);
+            const scan = await tx.attendanceScan.findUniqueOrThrow({ where: { id: opening.id }, select: { outcome: true } });
             const session = await tx.attendanceSession.findFirst({ where: { ...occurrence, roomKey }, include: members });
-            if (!session) throw new RequestError(409, 'Nie udało się otworzyć listy w wybranej grupie.');
-            return { session, created: true };
+            if (!session || scan.outcome !== 'opened') {
+                throw new RequestError(409, 'Nie udało się otworzyć listy w wybranej grupie.');
+            }
+            return { session, created: !previous };
         }, { timeout: 20_000 });
         res.status(result.created ? 201 : 200).json(sessionView(result.session, await memberProfiles(result.session.members)));
     }),
@@ -408,18 +434,22 @@ router.post('/pending/:id/choose', auditAction('ATTENDANCE', 'Wybrano zajęcia d
 }));
 
 router.post('/sessions/:id/close', auditAction('ATTENDANCE', 'Zamknięto listę obecności'), handle(async (req, res) => {
-    await editSession(req, async (tx, session) => {
+    const session = await editSession(req, async (tx, session) => {
         const now = new Date();
-        if (sessionStatus(session, now) !== 'open') return;
-        await tx.attendanceSession.update({
-            where: { id: session.id }, data: { manualClosedAt: now },
-        });
-        await projectRoom(tx, session.roomKey);
+        if (sessionStatus(session, now) === 'open') {
+            await tx.attendanceScan.create({ data: {
+                id: randomUUID(), alias: session.ownerLogin, login: session.ownerLogin, name: session.ownerName,
+                roomKey: session.roomKey, roomLabel: session.roomLabel, readerId: session.readerId,
+                buildingId: '', roomNumber: '', isLecturer: true, occurredAt: now,
+                rulesVersion: ATTENDANCE_RULES_VERSION, selectedKey: session.key, resolution: MANUAL_ATTENDANCE_CLOSE,
+            } });
+            await projectRoom(tx, session.roomKey);
+        }
+        const updated = await tx.attendanceSession.findFirst({ where: { id: session.id, voided: false }, include: members });
+        if (!updated) throw new RequestError(404, 'Attendance session not found');
+        if (sessionStatus(updated) === 'open') throw new RequestError(409, 'Nie udało się zamknąć listy obecności.');
+        return updated;
     });
-    const session = await attendanceDb.attendanceSession.findFirst({
-        where: { ...owner(req), id: idSchema.parse(req.params.id) }, include: members,
-    });
-    if (!session) throw new RequestError(404, 'Attendance session not found');
     res.json(sessionView(session, await memberProfiles(session.members)));
 }));
 

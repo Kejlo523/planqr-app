@@ -63,7 +63,8 @@ export default function LessonAttendancePanel({
   const addButton = useRef<HTMLButtonElement>(null);
   const albumField = useRef<HTMLInputElement>(null);
   const readerGroupField = useRef<HTMLSelectElement>(null);
-  const canPrepareOpening = !readOnly && Boolean(lessonId && openingWindow && onOpenList) && draft?.status === "idle";
+  const canPrepareOpening = !readOnly && Boolean(lessonId && openingWindow && onOpenList)
+    && (draft?.status === "idle" || draft?.status === "closed");
 
   useEffect(() => {
     setAdding(false);
@@ -78,7 +79,7 @@ export default function LessonAttendancePanel({
   }, [adding]);
 
   useEffect(() => {
-    if (!lessonId || !onRefresh || isLoading || (draft?.status !== "idle" && draft?.status !== "open")) return;
+    if (!lessonId || !onRefresh || isLoading || !draft?.status || draft.status === "sent") return;
     const timer = window.setTimeout(onRefresh, 3000);
     return () => window.clearTimeout(timer);
   }, [lessonId, draft?.status, isLoading, onRefresh]);
@@ -124,14 +125,14 @@ export default function LessonAttendancePanel({
   const canOpen = canPrepareOpening && Boolean(draft.loadedAt) && earliest <= now && now < deadline;
   const showGroupPicker = canOpen && selectingGroup && Boolean(openingOptions?.readerGroups.length);
   let statusLabel = attendanceStatusLabel[draft.status];
-  if (canPrepareOpening && openingOptions) {
+  if (draft.status === "idle" && canPrepareOpening && openingOptions) {
     if (now >= deadline) statusLabel = "Zapis zakończony";
     else if (now < earliest) statusLabel = `Otwarcie od ${activityFormat.format(new Date(earliest))}`;
   }
   const startOpening = () => {
     if (!canOpen || !onOpenList || !openingOptions) return;
     const { readerGroups } = openingOptions;
-    if (!readerGroups.length) onOpenList(null);
+    if (hasSession || !readerGroups.length) onOpenList(null);
     else {
       setSelectedGroup(readerGroups.length === 1 ? String(readerGroups[0].id) : "");
       setSelectingGroup(true);
@@ -304,7 +305,7 @@ export default function LessonAttendancePanel({
             {canCheckScan && <button type="button" className="admin-button admin-button--secondary admin-button--small"
               disabled={isLoading} onClick={onCheckScan}>Sprawdź odbicie</button>}
             {canOpen && !showGroupPicker && <button type="button" className="admin-button admin-button--primary admin-button--small"
-              disabled={isLoading} onClick={startOpening}>Otwórz listę</button>}
+              disabled={isLoading} onClick={startOpening}>{hasSession ? "Otwórz ponownie" : "Otwórz listę"}</button>}
             {canClose && <button type="button" className="admin-button admin-button--secondary admin-button--small"
               disabled={isLoading} onClick={onCloseList}>Zamknij listę</button>}
             {canSend && <button type="button" className="admin-button admin-button--primary admin-button--small"

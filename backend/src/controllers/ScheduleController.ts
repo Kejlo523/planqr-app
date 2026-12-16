@@ -51,6 +51,7 @@ export const getPlan = async(req: AuthRequest, res: Response) => {
                 ...event,
                 id: scheduleEventId(event),
                 attendanceStart: typeof event.start === 'string' ? parseCampusTime(event.start)?.toISOString() : undefined,
+                attendanceEnd: typeof event.end === 'string' ? parseCampusTime(event.end)?.toISOString() : undefined,
             }))
             : data;
 

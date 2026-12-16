@@ -500,7 +500,11 @@ async function browserSmoke(api, simulator, password, directory, simulatedStuden
         await manualPanel.getByRole('button', { name: 'Zamknij listę', exact: true }).click();
         await manualPanel.getByText('Lista zamknięta', { exact: true }).waitFor();
         await manualPanel.getByRole('button', { name: 'Pobierz XLSX', exact: true }).waitFor();
-        console.log('Lecturer opens and closes their own list from the timetable on mobile and wide screens.');
+        await manualPanel.getByRole('button', { name: 'Otwórz ponownie', exact: true }).click();
+        await manualPanel.getByText('Lista otwarta', { exact: true }).waitFor();
+        await manualPanel.getByRole('button', { name: 'Zamknij listę', exact: true }).click();
+        await manualPanel.getByText('Lista zamknięta', { exact: true }).waitFor();
+        console.log('Lecturer opens, closes and reopens their own list from the timetable on mobile and wide screens.');
     } finally {
         await browser.close();
         await stop(preview);
@@ -1205,10 +1209,24 @@ async function main() {
         const closedManually = await (await closeManual(headers)).json();
         assert.equal(closedManually.status, 'closed');
         assert.deepEqual(closedManually.students.map(({ username }) => username), ['s68001']);
-        const retry = await (await openManual(manual, headers, null)).json();
-        assert.equal(retry.sessionId, manualList.sessionId);
-        assert.equal(retry.status, 'closed');
-        console.log('Manual opening enforces ownership and time limits and supports card attendance and manual closing.');
+        const reopened = await (await openManual(manual, headers, null)).json();
+        assert.equal(reopened.sessionId, manualList.sessionId);
+        assert.equal(reopened.status, 'open');
+        assert.equal(reopened.readerGroup, true);
+        assert.deepEqual(reopened.students.map(({ username }) => username), ['s68001']);
+        assert.equal((await (await closeManual(headers)).json()).status, 'closed');
+        assert.ok((await request(simulator + '/test/schedule', { json: [manual] })).ok);
+        // SmartService reports whole seconds, so the simulated tap must be later than the panel action.
+        const cardReopenedAt = scanNow();
+        await emit('WISYNC_1', cardReopenedAt, '49703');
+        await waitFor('lecturer card reopens the list closed from the panel', async () => {
+            const value = await (await list(9460)).json();
+            return value.status === 'open' && value.sessionId === manualList.sessionId && value.totalPresent === 1;
+        });
+        await emit('WISYNC_1', new Date(Math.max(Date.parse(cardReopenedAt) + 1_000, Date.parse(scanNow()))).toISOString(), '49704');
+        await waitFor('lecturer card closes the reopened list', async () =>
+            (await (await list(9460)).json()).status === 'closed');
+        console.log('Panel and cards reopen and close the same list while retaining attendance.');
 
         assert.equal((await request(groupsUrl + '/' + groupId, { method: 'DELETE', headers })).status, 204);
         console.log('RCP discovery and configuration, shared attendance, LDAP names, owner-only close and automatic deadline passed.');

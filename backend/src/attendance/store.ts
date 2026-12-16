@@ -49,11 +49,14 @@ export async function projectRoom(tx: Prisma.TransactionClient, roomKey: string)
         where: { roomKey }, include: { members: true },
     });
     const byKey = new Map(existing.map((session) => [session.key, session]));
-    const manualCloses = new Map(existing.flatMap((session) =>
+    const legacyManualCloses = new Map(existing.flatMap((session) =>
         session.manualClosedAt ? [[session.key, session.manualClosedAt] as const] : [],
     ));
+    const sentSessions = new Map(existing.flatMap((session) =>
+        session.sentAt ? [[session.key, session.sentAt] as const] : [],
+    ));
     const { sessions, outcomes } = buildTimeline(
-        scans.map((scan) => ({ ...scan, candidates: readCandidates(scan) })), manualCloses,
+        scans.map((scan) => ({ ...scan, candidates: readCandidates(scan) })), legacyManualCloses, sentSessions,
     );
     // Keep an older saved attendance while a new schedule lookup is pending or cannot resolve it.
     const retainedLogins = new Set(scans.filter((scan) => scan.album && outcomes.get(scan.id) !== 'recorded')

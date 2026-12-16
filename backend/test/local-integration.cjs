@@ -125,14 +125,42 @@ async function browserSmoke(api, simulator, password, directory, simulatedStuden
             assert.ok((await gridBody.boundingBox())?.height >= 64, 'Tablet grid has room for a row at ' + width + 'px');
             await tabletSelection.waitFor();
         }
-        await page.setViewportSize({ width: 1920, height: 950 });
         const batchActions = page.locator('.admin-devices-view__selection');
-        await batchActions.getByText('Operacje zbiorowe · Zaznaczone: 0').click();
-        const apply = batchActions.getByRole('button', { name: 'Ustaw', exact: true }).first();
+        const batchTrigger = batchActions.getByRole('button', { name: /^Operacje zbiorowe/ });
+        const batchPanel = batchActions.getByRole('region', { name: 'Operacje zbiorowe' });
+        const apply = batchPanel.getByRole('button', { name: 'Ustaw', exact: true }).first();
+        const closeBatch = batchPanel.getByRole('button', { name: 'Zwiń operacje zbiorowe' });
+        for (const width of [1920, 390]) {
+            await page.setViewportSize({ width, height: 950 });
+            await tabletSelection.scrollIntoViewIfNeeded();
+            const gridY = (await gridBody.boundingBox()).y;
+            const scrollY = await page.evaluate(() => window.scrollY);
+            await tabletSelection.check();
+            await batchPanel.waitFor({ state: 'visible' });
+            await batchPanel.getByText('Zaznaczone tablety: 1', { exact: true }).waitFor();
+            assert.equal(await batchTrigger.getAttribute('aria-expanded'), 'true');
+            assert.ok(await apply.isEnabled());
+            assert.ok(Math.abs((await gridBody.boundingBox()).y - gridY) < 1, 'Selection must not move the tablet grid');
+            assert.equal(await page.evaluate(() => window.scrollY), scrollY, 'Selection must not scroll the page');
+            const panelBox = await batchPanel.boundingBox();
+            assert.ok(panelBox.x >= 0 && panelBox.x + panelBox.width <= width + 1, 'Panel fits the viewport');
+            await closeBatch.click();
+            await batchPanel.waitFor({ state: 'hidden' });
+            assert.ok(await tabletSelection.isChecked());
+            await tabletSelection.uncheck();
+        }
+
+        await page.setViewportSize({ width: 1920, height: 950 });
+        await batchTrigger.click();
         assert.ok(await apply.isDisabled());
-        await tabletSelection.check();
-        await batchActions.getByText('Operacje zbiorowe · Zaznaczone: 1').waitFor();
+        await closeBatch.press('Escape');
+        await batchPanel.waitFor({ state: 'hidden' });
+        const selectAllTablets = page.getByRole('checkbox', { name: 'Zaznacz wszystkie widoczne tablety' });
+        await selectAllTablets.check();
+        await batchPanel.waitFor({ state: 'visible' });
         assert.ok(await apply.isEnabled());
+        await selectAllTablets.uncheck();
+        await batchPanel.waitFor({ state: 'hidden' });
 
         const previewTablets = await Promise.all(Array.from({ length: 9 }, async (_, index) => {
             const created = await context.request.post(url + '/api/devices', {

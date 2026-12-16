@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import AdminPanelSearchField from "./AdminPanelSearchField";
 import AdminDevicesTable from "./AdminDevicesTable";
 import AdminPanelSection from "./AdminPanelSection";
@@ -150,18 +150,20 @@ const DevicesView = ({
   onAssignPairingDevice,
 }: DevicesViewProps) => {
   const [assignmentCollapsed, setAssignmentCollapsed] = useState(true);
+  const [batchActionsOpen, setBatchActionsOpen] = useState(false);
   const hasPairedDevices = activeDevices.length > 0;
   const hasPriorityTemplates = priorityMessageTemplates.length > 0;
   const selectAllRef = useRef<HTMLInputElement | null>(null);
+  const batchTriggerRef = useRef<HTMLButtonElement>(null);
+  const batchPanelId = useId();
+  const batchTitleId = useId();
   const selectedIds = new Set(selectedDeviceIds);
-  const selectedCount = selectedDeviceIds.length;
+  const selectedCount = visibleDeviceIds.filter((deviceId) => selectedIds.has(deviceId)).length;
+  const hasSelection = selectedCount > 0;
   const visibleDevicesCount = visibleDeviceIds.length;
   const allActiveSelected =
-    visibleDevicesCount > 0 && visibleDeviceIds.every((deviceId) => selectedIds.has(deviceId));
-  const partiallySelected =
-    selectedCount > 0 &&
-    visibleDeviceIds.some((deviceId) => selectedIds.has(deviceId)) &&
-    !allActiveSelected;
+    visibleDevicesCount > 0 && selectedCount === visibleDevicesCount;
+  const partiallySelected = hasSelection && !allActiveSelected;
   const statusItems = [
     { label: "Wszystkie", value: counts.all, tone: "neutral" },
     { label: "Online", value: counts.online, tone: "success" },
@@ -191,8 +193,14 @@ const DevicesView = ({
     }
   }, [partiallySelected]);
 
-  const pairedDevicesTitle =
-    selectedCount > 0 ? `Sparowane tablety (${selectedCount})` : "Sparowane tablety";
+  useEffect(() => {
+    setBatchActionsOpen(hasSelection);
+  }, [hasSelection]);
+
+  const closeBatchActions = () => {
+    setBatchActionsOpen(false);
+    batchTriggerRef.current?.focus({ preventScroll: true });
+  };
 
   const batchActionsContent = (
     <>
@@ -388,7 +396,7 @@ const DevicesView = ({
       </div>
       <AdminPanelSection
         className="admin-devices-view__list"
-        title={pairedDevicesTitle}
+        title="Sparowane tablety"
         actions={
           hasPairedDevices ? (
             <div className="admin-devices-view__search">
@@ -404,12 +412,57 @@ const DevicesView = ({
         }
       >
         {hasPairedDevices && (
-          <details className="admin-devices-view__selection">
-            <summary>Operacje zbiorowe · Zaznaczone: {selectedCount}</summary>
-            <div className="admin-batch-panel">
+          <div className="admin-devices-view__selection">
+            <button
+              ref={batchTriggerRef}
+              type="button"
+              className="admin-button admin-button--secondary admin-button--small admin-devices-view__batch-trigger"
+              aria-label={`Operacje zbiorowe, zaznaczone tablety: ${selectedCount}`}
+              aria-expanded={batchActionsOpen}
+              aria-controls={batchPanelId}
+              data-selected={hasSelection}
+              onClick={() => setBatchActionsOpen((open) => !open)}
+              onKeyDown={(event) => {
+                if (event.key === "Escape" && batchActionsOpen) setBatchActionsOpen(false);
+              }}
+            >
+              <i className="fas fa-layer-group" aria-hidden="true" />
+              Operacje zbiorowe
+              <span className="admin-devices-view__selection-count" aria-hidden="true">
+                {selectedCount}
+              </span>
+              <i className="fas fa-chevron-down admin-devices-view__batch-chevron" aria-hidden="true" />
+            </button>
+            <div
+              id={batchPanelId}
+              className="admin-batch-panel admin-devices-view__batch-panel"
+              role="region"
+              aria-labelledby={batchTitleId}
+              hidden={!batchActionsOpen}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") {
+                  event.stopPropagation();
+                  closeBatchActions();
+                }
+              }}
+            >
+              <div className="admin-devices-view__batch-heading">
+                <h3 id={batchTitleId}>Operacje zbiorowe</h3>
+                <button
+                  type="button"
+                  className="admin-icon-button"
+                  aria-label="Zwiń operacje zbiorowe"
+                  onClick={closeBatchActions}
+                >
+                  <i className="fas fa-times" aria-hidden="true" />
+                </button>
+              </div>
+              <p className="admin-devices-view__batch-caption">
+                {hasSelection ? `Zaznaczone tablety: ${selectedCount}` : "Zaznacz tablety w tabeli."}
+              </p>
               <div className="admin-table__batch-actions">{batchActionsContent}</div>
             </div>
-          </details>
+          </div>
         )}
         {!hasPairedDevices ? (
           <div className="admin-empty-state">

@@ -208,3 +208,12 @@
   .lesson-attendance__composer-actions .admin-button,
   .lesson-attendance__add > .admin-button { min-height: 2.65rem; }
 }
+.lesson-attendance__warning {
+  margin: .65rem 0;
+  padding: .55rem .7rem;
+  border-radius: var(--admin-radius);
+  background: var(--admin-warning-soft);
+  color: var(--admin-warning);
+  font-size: .85rem;
+  line-height: 1.45;
+}

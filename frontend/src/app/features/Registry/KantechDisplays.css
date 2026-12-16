@@ -1,0 +1,73 @@
+.kantech-display-title { display: flex; align-items: baseline; gap: .35rem .75rem; flex-wrap: wrap; min-width: 0; }
+.kantech-display-title strong { overflow-wrap: anywhere; }
+
+.kantech-display-reader {
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+  min-width: 0;
+}
+.kantech-display-reader > span:first-of-type { overflow-wrap: anywhere; }
+.kantech-rcp-form .kantech-display-reader input { width: auto; min-height: 0; }
+
+.kantech-display-warning {
+  max-width: 58rem;
+  margin: 0;
+  padding: .55rem .7rem;
+  border-radius: var(--admin-radius);
+  color: var(--admin-text);
+  background: var(--admin-danger-soft);
+  font-size: .87rem;
+}
+
+.kantech-display-token {
+  display: grid;
+  gap: .5rem;
+  margin: .75rem var(--reader-panel-space);
+  padding: .75rem;
+  border: 1px solid var(--admin-accent-border);
+  border-radius: var(--admin-radius);
+  background: var(--admin-accent-soft);
+}
+.kantech-display-token p { margin: 0; }
+.kantech-display-token code {
+  padding: .45rem .6rem;
+  border-radius: var(--admin-radius);
+  background: var(--admin-surface);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.kantech-display-preview { display: grid; grid-template-columns: minmax(0, 1fr); gap: .6rem; min-width: 0; margin-top: .75rem; }
+
+.kantech-display-screen {
+  display: grid;
+  place-content: center;
+  gap: .35rem;
+  min-height: 9rem;
+  padding: 1rem;
+  border: 1px solid var(--admin-border-strong);
+  border-radius: var(--admin-radius);
+  color: #f5f7fa;
+  background: #11161d;
+  text-align: center;
+  box-sizing: border-box;
+  max-width: 40rem;
+  width: 100%;
+  min-width: 0;
+}
+.kantech-display-screen[data-tone="success"] { box-shadow: inset 0 -.35rem 0 #2f9e5b; }
+.kantech-display-screen[data-tone="info"] { box-shadow: inset 0 -.35rem 0 #3b82c4; }
+.kantech-display-screen[data-tone="warning"] { box-shadow: inset 0 -.35rem 0 #d08a1f; }
+.kantech-display-screen__greeting { font: 600 clamp(1.2rem, 3.5cqi, 1.8rem)/1.2 var(--pq-heading); }
+.kantech-display-screen__text { font-size: clamp(1rem, 2.6cqi, 1.3rem); overflow-wrap: anywhere; }
+.kantech-display-screen__idle { color: #9aa4b2; }
+
+.kantech-display-history {
+  display: grid;
+  gap: .25rem;
+  margin: 0;
+  padding-left: 1.2rem;
+  font-size: .87rem;
+  overflow-wrap: anywhere;
+}

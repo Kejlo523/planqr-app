@@ -1231,6 +1231,31 @@ async function main() {
         const manualList = await attempts[0].json();
         assert.equal((await attempts[1].json()).sessionId, manualList.sessionId);
         assert.equal(manualList.readerGroup, true);
+        const groupOffline = (options) => options.readerGroups.find(({ id }) => id === groupId).readersOffline;
+        assert.equal(groupOffline(ownOptions), false);
+        await waitFor('open list reports connected readers', async () => (await (await list(9460)).json()).readersOffline === false);
+        const displays = api + '/api/kantech/displays';
+        const createdDisplay = await request(displays, { headers, json: { name: 'Wyświetlacz testowy', readerIds: ['49701'] } });
+        assert.equal(createdDisplay.status, 201);
+        const { display: readerDisplay, token: displayToken } = await createdDisplay.json();
+        const displayFeed = async () => (await request(api + '/api/reader-displays/feed', {
+            headers: { Authorization: 'Bearer ' + displayToken },
+        })).json();
+        assert.equal((await displayFeed()).warning, null);
+        try {
+            assert.ok((await request(simulator + '/test/availability', { json: { reader: false } })).ok);
+            await waitFor('open list warns while SmartService is down', async () =>
+                (await (await list(9460)).json()).readersOffline === true, 30_000);
+            assert.equal(groupOffline(await (await request(openingOptions, { headers: lecturer })).json()), true);
+            assert.match((await displayFeed()).warning, /nie łączy się z systemem obecności/);
+            assert.match((await (await request(displays + '/' + readerDisplay.id + '/feed', { headers })).json()).warning,
+                /nie łączy się z systemem obecności/);
+        } finally {
+            assert.ok((await request(simulator + '/test/availability', { json: { reader: true } })).ok);
+        }
+        await waitFor('reader warning clears once SmartService answers again', async () =>
+            (await (await list(9460)).json()).readersOffline === false && (await displayFeed()).warning === null, 30_000);
+        assert.ok((await request(displays + '/' + readerDisplay.id, { headers, method: 'DELETE' })).ok);
         assert.equal((await openManual(competing)).status, 409);
         const scanNow = () => new Date(Math.ceil(Date.now() / 1000) * 1000).toISOString();
         await emit('z68001', scanNow(), '49704');
@@ -1296,7 +1321,7 @@ async function main() {
         await waitFor('lecturer card closes the reopened list', async () =>
             (await (await list(9460)).json()).status === 'closed');
         assert.ok((await request(simulator + '/test/availability', { json: { studentAlbumFilter: true } })).ok);
-        console.log('Panel and cards reopen and close the same list while retaining attendance.');
+        console.log('Panel and cards reopen and close the same list while retaining attendance; panel and displays warn while SmartService is down.');
 
         assert.equal((await request(groupsUrl + '/' + groupId, { method: 'DELETE', headers })).status, 204);
         console.log('RCP discovery and configuration, shared attendance, LDAP names, owner-only close and automatic deadline passed.');

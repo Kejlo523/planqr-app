@@ -246,6 +246,7 @@ model AttendanceReader {
   groupId    Int?
   deviceId   String?
   group      AttendanceReaderGroup? @relation(fields: [groupId], references: [id], onDelete: SetNull)
+  displays   ReaderDisplayReader[]
 
   @@index([groupId])
 }
@@ -375,6 +376,7 @@ model AttendanceScan {
   @@index([roomKey, occurredAt, id])
   @@index([resolution, retryAt])
   @@index([login, outcome])
+  @@index([readerId, receivedAt])
 }
 
 model AttendanceSession {
@@ -460,4 +462,23 @@ model PlanRoom {
 
   @@index([faculty])
   @@index([building])
+}
+
+model ReaderDisplay {
+  id         Int       @id @default(autoincrement())
+  name       String
+  tokenHash  String    @unique
+  lastSeenAt DateTime? @db.Timestamptz(3)
+  createdAt  DateTime  @default(now()) @db.Timestamptz(3)
+  readers    ReaderDisplayReader[]
+}
+
+model ReaderDisplayReader {
+  displayId Int
+  display   ReaderDisplay    @relation(fields: [displayId], references: [id], onDelete: Cascade)
+  readerId  String
+  reader    AttendanceReader @relation(fields: [readerId], references: [id], onDelete: Cascade)
+
+  @@id([displayId, readerId])
+  @@index([readerId])
 }

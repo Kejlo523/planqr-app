@@ -138,6 +138,8 @@ export default function LessonAttendancePanel({
   const canOpen = canPrepareOpening && Boolean(draft.loadedAt) && earliest <= now && now < deadline && !coolingDown;
   const showCooldown = coolingDown && canPrepareOpening && Boolean(draft.loadedAt) && now < deadline;
   const showGroupPicker = canOpen && selectingGroup && Boolean(openingOptions?.readerGroups.length);
+  const pickedGroupOffline = showGroupPicker && Boolean(openingOptions?.readerGroups.find(({ id }) => String(id) === selectedGroup)?.readersOffline);
+  const readersOffline = (canEdit && draft.readersOffline) || pickedGroupOffline;
   let statusLabel = attendanceStatusLabel[draft.status];
   if (draft.status === "idle" && canPrepareOpening && openingOptions) {
     if (now >= deadline) statusLabel = "Zapis zakończony";
@@ -201,6 +203,9 @@ export default function LessonAttendancePanel({
       <div className="lesson-attendance__body" aria-busy={isLoading && !draft.loadedAt}>
         {!readOnly && <AttendanceChoices />}
         {lessonSummary && <p className="lesson-attendance__context">{lessonSummary}</p>}
+        {readersOffline && <p className="lesson-attendance__warning" role="status">
+          Czytniki kart w tej sali nie łączą się z systemem obecności. Odbicia z krótkiej przerwy dopiszą się po jej końcu, przy dłuższej dodaj obecnych ręcznie.
+        </p>}
         {canEdit && draft.readerGroup && <p className="lesson-attendance__context">Listę możesz też zamknąć kartą na wyjściu z grupy.</p>}
         {canEdit && !draft.readerGroup && draft.exitReaderId && (
           <p className="lesson-attendance__context">{draft.doorId === draft.exitReaderId

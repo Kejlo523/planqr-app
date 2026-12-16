@@ -23,6 +23,7 @@ import { applyBasicSecurityHeaders } from "./middlewares/securityMiddleware";
 import { startLdapUserSyncJob } from "./jobs/ldapUserSyncJob";
 import { startPriorityMessageScheduleJob } from "./jobs/priorityMessageScheduleJob";
 import { kantechEvents, kantechIngress, kantechReaders, kantechSettings } from './routes/kantechRoutes';
+import { kantechDisplays, readerDisplayFeed } from './routes/readerDisplayRoutes';
 import { kantechDevRoutes } from './routes/kantechDevRoutes';
 import { startAttendanceJob, startKantechIngestionJob } from './attendance/store';
 import { ensureReaderSetup } from './attendance/readers';
@@ -69,6 +70,8 @@ app.use('/api/kantech/events', kantechEvents);
 app.use('/api/kantech/readers', kantechReaders);
 app.use('/api/kantech/settings', kantechSettings);
 app.use('/api/kantech/dev', kantechDevRoutes);
+app.use('/api/kantech/displays', kantechDisplays);
+app.use('/api/reader-displays', readerDisplayFeed);
 app.use(statusRoutes);
 
 // Start background jobs

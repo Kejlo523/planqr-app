@@ -151,23 +151,40 @@ const DEFAULT_TABLET_PRIORITY_MESSAGE_CONFIG: TabletPriorityMessageConfig = {
 };
 
 /**
- * Maps the room URL param (case-insensitive) to a faculty logo.
- * More-specific prefixes are checked before shorter ones so that
- * e.g. "wimim" is caught before the generic "wi" rule.
+ * Splits a plan room name such as `WI WI2- 15` into its faculty (`WI`) and the label shown on the tablet
+ * (`WI2-15`). A room without a separate building, e.g. `WA- 124`, is shown as `124`.
  */
+const parseTabletRoom = (value: string) => {
+  const name = value.trim().replace(/\s+/g, ' ');
+  const match = /^(\S+?)(?: (.+?))?\s*-\s*(.+)$/.exec(name);
+  if (!match) return { faculty: name.split(/[\s-]/)[0] ?? '', label: name };
+  const [, faculty, building, room] = match;
+  return { faculty, label: building ? `${building}-${room}` : room };
+};
+
+/** Faculty logos by the faculty code at the start of a plan room name. */
+const FACULTY_LOGOS: Record<string, string> = {
+  wa: logoWA,
+  wbihz: logoWBiNoZ,
+  wbinoz: logoWBiNoZ,
+  wbiis: logoWBiIS,
+  wekon: logoWEkon,
+  we: logoWE,
+  wi: logoWI,
+  wimim: logoWIMiM,
+  wksir: logoWKSIR,
+  wnozir: logoWNoZiR,
+  wtmit: logoWTMiT,
+  wtiich: logoWTiICh,
+};
+
+/** Maps the tablet's faculty to its logo; older room names starting with a field of study are still recognised. */
 const getFacultyLogo = (room: string): string | null => {
-  const r = room.toLowerCase();
-  if (r.startsWith('biotechnologia')) return logoWBiNoZ;
-  if (r.startsWith('wtiich')) return logoWTiICh;
-  if (r.startsWith('wtmit')) return logoWTMiT;
-  if (r.startsWith('wnozir')) return logoWNoZiR;
-  if (r.startsWith('wksir')) return logoWKSIR;
-  if (r.startsWith('wimim')) return logoWIMiM;
-  if (r.startsWith('wbiis')) return logoWBiIS;
-  if (r.startsWith('ekonomia')) return logoWEkon;
-  if (r.startsWith('wa')) return logoWA;
-  if (r.startsWith('we')) return logoWE;
-  if (r.startsWith('wi')) return logoWI;
+  const faculty = parseTabletRoom(room).faculty.toLowerCase();
+  if (FACULTY_LOGOS[faculty]) return FACULTY_LOGOS[faculty];
+  const name = room.trim().toLowerCase();
+  if (name.startsWith('biotechnologia')) return logoWBiNoZ;
+  if (name.startsWith('ekonomia')) return logoWEkon;
   return null;
 };
 
@@ -426,6 +443,7 @@ export default function Tablet() {
   const [isLoading, setIsLoading] = useState(true);
 
   const facultyLogo = useMemo(() => getFacultyLogo(roomInfo.room), [roomInfo.room]);
+  const roomLabel = useMemo(() => parseTabletRoom(roomInfo.room).label, [roomInfo.room]);
   const tabletRoomId = !roomInfo.room ? '' : roomInfo.room.startsWith(roomInfo.building)
     ? roomInfo.room
     : `${roomInfo.building} ${roomInfo.room}`;
@@ -1021,7 +1039,7 @@ export default function Tablet() {
 
         <div className="tablet-room-info-centered">
           <div className="tablet-room-name">
-            {roomInfo.room.startsWith(roomInfo.building) ? roomInfo.room : `${roomInfo.building} ${roomInfo.room}`}
+            {roomLabel}
           </div>
 
           <div className="tablet-class-status">

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { FaDownload, FaFileExport, FaPlus, FaSyncAlt, FaTimes, FaTrash } from "react-icons/fa";
+import { FaDownload, FaPlus, FaSyncAlt, FaTimes, FaTrash } from "react-icons/fa";
 import "../Registry/AdminRegistry.css";
 import { attendanceStatusLabel, type AttendanceDraft } from "./attendanceDrafts";
 import { downloadAttendanceXlsx } from "./attendanceExport";
@@ -19,7 +19,6 @@ interface LessonAttendancePanelProps {
   onOpenList?: (readerGroupId: number | null) => void;
   onCheckScan?: () => void;
   onCloseList?: () => void;
-  onSendList?: () => void;
   onRefresh?: () => void;
   onAddRow?: (albumNumber: string, enteredAt: string | null) => Promise<boolean>;
   onRemoveRow?: (rowId: string, userId?: number) => void;
@@ -45,7 +44,6 @@ export default function LessonAttendancePanel({
   onOpenList,
   onCheckScan,
   onCloseList,
-  onSendList,
   onRefresh,
   onAddRow,
   onRemoveRow,
@@ -79,7 +77,7 @@ export default function LessonAttendancePanel({
   }, [adding]);
 
   useEffect(() => {
-    if (!lessonId || !onRefresh || isLoading || !draft?.status || draft.status === "sent") return;
+    if (!lessonId || !onRefresh || isLoading || !draft?.status) return;
     const timer = window.setTimeout(onRefresh, 3000);
     return () => window.clearTimeout(timer);
   }, [lessonId, draft?.status, isLoading, onRefresh]);
@@ -115,7 +113,6 @@ export default function LessonAttendancePanel({
   const canEdit = hasSession && !readOnly && draft.status === "open";
   const canAdd = Boolean(canEdit && onAddRow);
   const canClose = canEdit && Boolean(onCloseList);
-  const canSend = hasSession && !readOnly && draft.status === "closed" && Boolean(onSendList);
   const canCheckScan = draft.status === "idle" && Boolean(onCheckScan);
   const earliest = openingOptions && openingWindow
     ? Date.parse(openingWindow.from) - openingOptions.attendanceOpenMinutes * 60_000 : NaN;
@@ -293,11 +290,10 @@ export default function LessonAttendancePanel({
 
       {(hasList || canCheckScan || canOpen) && (
         <footer className="lesson-attendance__footer">
-          {(draft.sentAt || draft.truncated) && <span className="lesson-attendance__context">
-            {draft.sentAt && `Wysłano ${activityFormat.format(new Date(draft.sentAt))}`}
-            {draft.truncated && `${draft.sentAt ? " · " : ""}Pokazano część wpisów`}
-          </span>}
+          {draft.truncated && <span className="lesson-attendance__context">Pokazano część wpisów</span>}
           <div className="lesson-attendance__footer-actions">
+            {canClose && <button type="button" className="admin-button admin-button--primary admin-button--small"
+              disabled={isLoading} onClick={onCloseList}>Zamknij listę</button>}
             {hasList && <button type="button" className="admin-button admin-button--ghost admin-button--small"
               onClick={() => downloadAttendanceXlsx(draft, lessonId)}>
               <FaDownload aria-hidden="true" /> Pobierz XLSX
@@ -306,10 +302,6 @@ export default function LessonAttendancePanel({
               disabled={isLoading} onClick={onCheckScan}>Sprawdź odbicie</button>}
             {canOpen && !showGroupPicker && <button type="button" className="admin-button admin-button--primary admin-button--small"
               disabled={isLoading} onClick={startOpening}>{hasSession ? "Otwórz ponownie" : "Otwórz listę"}</button>}
-            {canClose && <button type="button" className="admin-button admin-button--secondary admin-button--small"
-              disabled={isLoading} onClick={onCloseList}>Zamknij listę</button>}
-            {canSend && <button type="button" className="admin-button admin-button--primary admin-button--small"
-              disabled={isLoading} onClick={onSendList}><FaFileExport aria-hidden="true" /> Wyślij listę</button>}
           </div>
         </footer>
       )}

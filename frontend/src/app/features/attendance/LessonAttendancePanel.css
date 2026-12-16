@@ -64,10 +64,6 @@
   background: var(--admin-accent-soft);
   color: var(--admin-accent-text);
 }
-.lesson-attendance__status[data-status="sent"] {
-  background: var(--admin-success-soft);
-  color: var(--admin-success);
-}
 .lesson-attendance__header-actions {
   display: flex;
   align-items: center;

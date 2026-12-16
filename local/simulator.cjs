@@ -19,6 +19,7 @@ const doors = new Map([
     ['49704', { name: '(01.05.2) RCP05-WI (symulator) - Exit', status: 'Device Online' }],
 ]);
 let scheduleAvailable = true;
+let studentAlbumFilterAvailable = true;
 let readerAvailable = true;
 const clock = Date.now();
 let lessons = [{
@@ -72,6 +73,7 @@ const routes = async (request, response) => {
         if (url.pathname === '/test/availability') {
             if (typeof value.reader === 'boolean') readerAvailable = value.reader;
             if (typeof value.schedule === 'boolean') scheduleAvailable = value.schedule;
+            if (typeof value.studentAlbumFilter === 'boolean') studentAlbumFilterAvailable = value.studentAlbumFilter;
             send(response, 200, { readerAvailable, scheduleAvailable });
             return;
         }
@@ -84,6 +86,10 @@ const routes = async (request, response) => {
             const teacher = query.get('teacher');
             const room = query.get('room');
             const number = query.get('number');
+            if (number && !studentAlbumFilterAvailable) {
+                send(response, 400, { error: 'Starszy parametr number nie jest obsługiwany.' });
+                return;
+            }
             send(response, 200, [[], ...lessons.filter((lesson) => (!teacher || teacher === lesson.teacher)
                 && (!room || room === lesson.room || room === lesson._room_number)
                 && (!number || !Array.isArray(lesson.students) || lesson.students.map(String).includes(number)))]);

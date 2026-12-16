@@ -52,11 +52,8 @@ export async function projectRoom(tx: Prisma.TransactionClient, roomKey: string)
     const legacyManualCloses = new Map(existing.flatMap((session) =>
         session.manualClosedAt ? [[session.key, session.manualClosedAt] as const] : [],
     ));
-    const sentSessions = new Map(existing.flatMap((session) =>
-        session.sentAt ? [[session.key, session.sentAt] as const] : [],
-    ));
     const { sessions, outcomes } = buildTimeline(
-        scans.map((scan) => ({ ...scan, candidates: readCandidates(scan) })), legacyManualCloses, sentSessions,
+        scans.map((scan) => ({ ...scan, candidates: readCandidates(scan) })), legacyManualCloses,
     );
     // Keep an older saved attendance while a new schedule lookup is pending or cannot resolve it.
     const retainedLogins = new Set(scans.filter((scan) => scan.album && outcomes.get(scan.id) !== 'recorded')
@@ -245,9 +242,10 @@ export async function resolvePendingScans() {
         take: 10,
     });
     for (const scan of scans) {
-        let candidates: Lesson[];
+        const isLecturer = scan.isLecturer ?? Boolean(scan.scheduleId);
+        let candidates: Lesson[] | null;
         try {
-            candidates = scan.isLecturer || scan.scheduleId
+            candidates = isLecturer
                 ? scan.scheduleId
                     ? await findLessons(scan.scheduleId, scan.occurredAt, undefined, scan.attendanceOpenMinutes)
                     : await findLecturerLessons(scan.login, await attendanceDb.ldapUser.findUnique({
@@ -263,7 +261,8 @@ export async function resolvePendingScans() {
             });
             continue;
         }
-        const isLecturer = scan.isLecturer ?? Boolean(scan.scheduleId);
+        const scheduleUnsupported = candidates === null;
+        candidates ??= [];
         const eligible = isLecturer && scan.rulesVersion === ATTENDANCE_RULES_VERSION
             ? candidates.filter(({ end }) => +scan.occurredAt < attendanceDeadline(end, scan.attendanceCutoffMinutes))
             : candidates;
@@ -271,7 +270,7 @@ export async function resolvePendingScans() {
             await lockRoom(tx, scan.roomKey);
             if (isLecturer) await lockLecturerAttendance(tx, scan.login);
             const available = isLecturer ? await lessonsAvailableInRoom(tx, scan.login, scan.roomKey, eligible) : eligible;
-            const resolution = available.length > 1 && isLecturer ? 'choose_lesson'
+            const resolution = scheduleUnsupported ? 'none' : available.length > 1 && isLecturer ? 'choose_lesson'
                 : available.length ? 'matched'
                 : eligible.length ? 'room_in_use'
                 : isLecturer && candidates.length ? 'attendance_cutoff' : 'no_match';

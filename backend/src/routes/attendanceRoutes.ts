@@ -18,7 +18,7 @@ import {
 import {
     MAX_ATTENDANCE_OPEN_MINUTES, readAttendanceCutoffMinutes, readAttendanceOpenMinutes,
 } from '../attendance/attendanceSettings';
-import { findLecturerLessons, findLessons } from '../attendance/schedule';
+import { findLecturerLessons, findLessons, foldName } from '../attendance/schedule';
 import { attendanceChoiceResult } from '../attendance/attendanceChoiceResult';
 import { attendanceNotification } from '../attendance/attendanceNotification';
 import { LdapDirectoryService } from '../services/ldapDirectoryService';
@@ -50,7 +50,7 @@ const openSessionBody = z.object({
 type ListMember = Pick<AttendanceMember, 'id' | 'login' | 'name' | 'album' | 'firstAt' | 'lastAt' | 'count' | 'manual'>;
 type SessionWithMembers = Pick<AttendanceSession,
     'lessonId' | 'lessonStart' | 'lessonEnd' | 'title' | 'lessonGroup' | 'roomLabel' | 'ownerLogin' | 'ownerName' | 'readerId' |
-    'exitReaderId' | 'roomKey' | 'openedAt' | 'closesAt' | 'sentAt'> & {
+    'exitReaderId' | 'roomKey' | 'openedAt' | 'closesAt'> & {
     id: number | null; members: ListMember[]; simulated?: true;
 };
 const directory = new LdapDirectoryService();
@@ -104,8 +104,8 @@ const memberView = (member: ListMember, profile?: MemberProfile) => ({
     scanCount: member.count,
 });
 
-const sessionStatus = (session: Pick<AttendanceSession, 'closesAt' | 'sentAt'>, now = new Date()) =>
-    session.sentAt ? 'sent' : session.closesAt && session.closesAt <= now ? 'closed' : 'open';
+const sessionStatus = (session: Pick<AttendanceSession, 'closesAt'>, now = new Date()) =>
+    session.closesAt && session.closesAt <= now ? 'closed' : 'open';
 const sessionView = (session: SessionWithMembers, profiles?: ReadonlyMap<string, MemberProfile>, now = new Date()) => {
     const status = sessionStatus(session, now);
     const closedAt = status === 'open' ? null : session.closesAt?.toISOString() ?? null;
@@ -251,8 +251,6 @@ router.post('/sessions', auditAction('ATTENDANCE', 'Otwarto listę obecności z 
             res.json(sessionView(existing, await memberProfiles(existing.members)));
             return;
         }
-        if (existing?.sentAt) throw new RequestError(409, 'Wysłana lista obecności jest zamknięta.');
-
         let lesson = existing ? storedLesson(existing) : undefined;
         if (!lesson) {
             const source = env.ZUT_ATTENDANCE_SCHEDULE_URL ?? env.ZUT_SCHEDULE_STUDENT_URL;
@@ -287,7 +285,6 @@ router.post('/sessions', auditAction('ATTENDANCE', 'Otwarto listę obecności z 
             await lockLecturerAttendance(tx, ownerLogin);
             const previous = await tx.attendanceSession.findFirst({ where: occurrence, include: members });
             if (previous && sessionStatus(previous) === 'open') return { session: previous, created: false };
-            if (previous?.sentAt) throw new RequestError(409, 'Wysłana lista obecności jest zamknięta.');
             if (previous && previous.roomKey !== roomKey) {
                 throw new RequestError(409, 'Zmieniono grupę listy obecności. Odśwież panel i spróbuj ponownie.');
             }
@@ -311,7 +308,7 @@ router.post('/sessions', auditAction('ATTENDANCE', 'Otwarto listę obecności z 
                 throw new RequestError(409, `Zapis obecności kończy się ${attendanceCutoffMinutes} min przed końcem zajęć.`);
             }
             const active = await tx.attendanceSession.findFirst({
-                where: { roomKey, voided: false, sentAt: null, OR: [{ closesAt: null }, { closesAt: { gt: openedAt } }] },
+                where: { roomKey, voided: false, OR: [{ closesAt: null }, { closesAt: { gt: openedAt } }] },
                 select: { id: true },
             });
             if (active) throw new RequestError(409, !isReaderGroupScope(roomKey)
@@ -357,14 +354,30 @@ router.get('/list', handle(async (req, res) => {
                 { ownerLogin: { in: users.map(({ username }) => username) } }],
         };
     }
-    const results = await attendanceDb.attendanceSession.findMany({
+    const occurrence = id ? { id } : { lessonId: query.lesson_id, lessonStart: query.from ? new Date(query.from) : undefined };
+    let results = await attendanceDb.attendanceSession.findMany({
         where: {
             ...scope,
-            ...(id ? { id } : { lessonId: query.lesson_id, lessonStart: query.from ? new Date(query.from) : undefined }),
+            ...occurrence,
         },
         include: members,
         take: 2,
     });
+    if (!results.length && query.teacher && (id || query.from)) {
+        const parts = query.teacher.split(/\s+/).map(foldName).filter(Boolean);
+        if (parts.join('').length >= 3) {
+            const matchesTeacher = (name: string | null) => {
+                const words = (name ?? '').split(/\s+/).map(foldName);
+                return parts.every((part) => words.some((word) => word.startsWith(part)));
+            };
+            const candidates = await attendanceDb.attendanceSession.findMany({
+                where: { ...occurrence, voided: false }, include: members,
+            });
+            results = candidates.filter((session) =>
+                [session.ownerName, session.teacherScheduleId, session.ownerLogin].some(matchesTeacher),
+            );
+        }
+    }
     if (!results.length && env.KANTECH_DEV_TOOLS && req.user!.ldapAuthenticated &&
         !id && query.teacher && query.lesson_id && query.from) {
         const preview = getSimulationAttendance(owner(req).ownerLogin, query.lesson_id, query.from, query.teacher);
@@ -377,7 +390,7 @@ router.get('/list', handle(async (req, res) => {
                 lessonGroup: lesson.group ?? null, roomLabel: lesson.room || opener.roomLabel,
                 ownerLogin: opener.login, ownerName: lesson.teacherName || opener.name,
                 readerId: opener.readerId, exitReaderId: opener.exitReaderId ?? null,
-                roomKey: opener.roomKey, openedAt: opener.occurredAt, closesAt, sentAt: null, members: entries,
+                roomKey: opener.roomKey, openedAt: opener.occurredAt, closesAt, members: entries,
             }, await memberProfiles(entries), preview.now));
             return;
         }
@@ -451,16 +464,6 @@ router.post('/sessions/:id/close', auditAction('ATTENDANCE', 'Zamknięto listę 
         return updated;
     });
     res.json(sessionView(session, await memberProfiles(session.members)));
-}));
-
-router.post('/sessions/:id/send', auditAction('ATTENDANCE', 'Przygotowano listę obecności do wysyłki'), handle(async (req, res) => {
-    const updated = await editSession(req, async (tx, session) => {
-        if (sessionStatus(session) === 'open') throw new RequestError(409, 'Close the attendance session first');
-        return tx.attendanceSession.update({
-            where: { id: session.id }, data: { sentAt: session.sentAt ?? new Date() }, include: members,
-        });
-    });
-    res.json(sessionView(updated, await memberProfiles(updated.members)));
 }));
 
 router.post('/sessions/:id/users', auditAction('ATTENDANCE', 'Dodano osobę do listy obecności'), handle(async (req, res) => {

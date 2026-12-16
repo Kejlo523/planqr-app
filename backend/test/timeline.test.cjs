@@ -379,7 +379,7 @@ test('cards and the panel can reopen the same list repeatedly, keeping its atten
     assert.equal(outcomes.get('second-panel-close'), 'closed');
 });
 
-test('replays a legacy panel closure without reopening from old rejected taps and keeps a sent list closed', () => {
+test('replays a legacy panel closure without reopening from old rejected taps', () => {
     const tap = (id, at, extra = {}) => ({
         ...scan(id, time(at), 'lecturer', [lesson]), rulesVersion: ATTENDANCE_RULES_VERSION,
         readerDirection: 'ENTRY', exitReaderId: '49919', ...extra,
@@ -391,15 +391,13 @@ test('replays a legacy panel closure without reopening from old rejected taps an
         tap('historical-rejection', '10:01:05', { outcome: 'already_closed' }),
         tap('reopen', '10:02:00'),
         tap('close', '10:03:00'),
-        tap('after-send', '10:04:00'),
         tap('past-cutoff', '10:30:00', { resolution: 'attendance_cutoff' }),
     ];
-    const { sessions, outcomes } = buildTimeline(events, manualCloses, new Map([[key, new Date(time('10:03:20'))]]));
+    const { sessions, outcomes } = buildTimeline(events, manualCloses);
     assert.equal(sessions.size, 1);
     assert.equal(sessions.get(key).closesAt.toISOString(), time('10:03:00'));
     assert.equal(outcomes.get('historical-rejection'), 'already_closed');
     assert.equal(outcomes.get('reopen'), 'opened');
-    assert.equal(outcomes.get('after-send'), 'already_closed');
     assert.equal(outcomes.get('past-cutoff'), 'attendance_cutoff');
 });
 

@@ -88,9 +88,7 @@ export function sameLesson(left: Lesson, right: Lesson) {
 export const readerGroupScope = (id: number) => `group:${id}`;
 export const isReaderGroupScope = (scope: string) => scope.startsWith('group:');
 
-export function buildTimeline(
-    scans: Scan[], legacyManualCloses: ReadonlyMap<string, Date>, sentSessions: ReadonlyMap<string, Date> = new Map(),
-) {
+export function buildTimeline(scans: Scan[], legacyManualCloses: ReadonlyMap<string, Date>) {
     const sessions = new Map<string, Session>();
     const outcomes = new Map<string, string>();
     const previousTap = new Map<string, number>();
@@ -275,8 +273,7 @@ export function buildTimeline(
         }
         const key = JSON.stringify([scan.roomKey, scan.login, lesson.key]);
         const existing = sessions.get(key);
-        const sentAt = sentSessions.get(key);
-        if ((existing && !currentRules) || (sentAt && at >= +sentAt)) {
+        if (existing && !currentRules) {
             outcomes.set(scan.id, 'already_closed');
             continue;
         }

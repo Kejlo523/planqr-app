@@ -42,7 +42,6 @@ import {
   fetchLessonAttendanceList,
   openAttendanceSession,
   removeAttendanceSessionUser,
-  sendAttendanceSession,
 } from "../services/attendanceService";
 import {
   createMessage,
@@ -516,6 +515,9 @@ export default function LecturerCalendar() {
   const currentAttendanceDraft = selectedLesson
     ? attendanceDrafts[selectedLesson.id] ?? null
     : null;
+  const isOwnPreviewList = Boolean(currentAttendanceDraft?.sessionId && actualLogin &&
+    currentAttendanceDraft.lecturerUsername?.toLowerCase() === actualLogin.toLowerCase());
+  const attendanceReadOnly = isAdminPreviewMode && !isOwnPreviewList;
   const latestRoomChangeMessage = getLatestRoomChangeMessage(messages);
   const canUndoRoomChange = Boolean(
     latestRoomChangeMessage &&
@@ -1403,7 +1405,7 @@ export default function LecturerCalendar() {
   };
 
   const handleAttendanceOpenList = async (readerGroupId: number | null) => {
-    if (!selectedLesson || isAdminPreviewMode || isAttendanceLoading) return;
+    if (!selectedLesson || attendanceReadOnly || isAttendanceLoading) return;
     const attendanceWindow = getAttendanceWindow(selectedLesson);
     if (!attendanceWindow) return;
 
@@ -1435,26 +1437,6 @@ export default function LecturerCalendar() {
     } catch (error) {
       console.error("Error closing attendance session:", error);
       setAttendanceError("Nie udało się zamknąć sesji obecności.");
-    } finally {
-      setIsAttendanceLoading(false);
-    }
-  };
-
-  const handleAttendanceSendList = async () => {
-    if (!selectedLesson || !currentAttendanceDraft?.sessionId) {
-      return;
-    }
-
-    setIsAttendanceLoading(true);
-    setAttendanceError(null);
-
-    try {
-      const attendanceList = await sendAttendanceSession(currentAttendanceDraft.sessionId);
-      updateAttendanceDraft((current) => applyAttendanceListToDraft(current, attendanceList));
-      pushToast("JSON listy obecności jest gotowy w backendzie.", "success");
-    } catch (error) {
-      console.error("Error sending attendance session:", error);
-      setAttendanceError("Nie udało się przygotować JSON listy obecności.");
     } finally {
       setIsAttendanceLoading(false);
     }
@@ -1807,7 +1789,7 @@ export default function LecturerCalendar() {
       layout="panel"
       lessonId={selectedLesson.id}
       lessonTitle={isSheetLayout ? selectedLesson.title : undefined}
-      readOnly={isAdminPreviewMode}
+      readOnly={attendanceReadOnly}
       isLoading={isAttendanceLoading}
       error={attendanceError}
       draft={
@@ -1831,7 +1813,6 @@ export default function LecturerCalendar() {
           currentAttendanceDraft?.sessionId,
         )
       }
-      onSendList={() => void handleAttendanceSendList()}
       onAddRow={handleAttendanceAddRow}
       onRemoveRow={(rowId, userId) => void handleAttendanceRemoveRow(rowId, userId)}
       onClosePanel={() => setIsAttendancePanelOpen(false)}

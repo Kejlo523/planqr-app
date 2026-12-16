@@ -500,6 +500,7 @@ async function browserSmoke(api, simulator, password, directory, simulatedStuden
         await manualPanel.getByRole('button', { name: 'Zamknij listę', exact: true }).click();
         await manualPanel.getByText('Lista zamknięta', { exact: true }).waitFor();
         await manualPanel.getByRole('button', { name: 'Pobierz XLSX', exact: true }).waitFor();
+        assert.equal(await manualPanel.getByRole('button', { name: 'Wyślij listę', exact: true }).count(), 0);
         await manualPanel.getByRole('button', { name: 'Otwórz ponownie', exact: true }).click();
         await manualPanel.getByText('Lista otwarta', { exact: true }).waitFor();
         await manualPanel.getByRole('button', { name: 'Zamknij listę', exact: true }).click();
@@ -1209,6 +1210,21 @@ async function main() {
         const closedManually = await (await closeManual(headers)).json();
         assert.equal(closedManually.status, 'closed');
         assert.deepEqual(closedManually.students.map(({ username }) => username), ['s68001']);
+        const previewParams = new URLSearchParams({ lesson_id: '9460', from: manual.start, teacher: 'Prowa' });
+        const previewAttendance = api + '/api/attendance/list?' + previewParams;
+        const shortNamePreview = await request(previewAttendance, { headers });
+        assert.equal(shortNamePreview.status, 200);
+        assert.equal((await shortNamePreview.json()).sessionId, manualList.sessionId);
+        assert.equal((await request(previewAttendance, { headers: lecturer })).status, 403);
+
+        const oldSentList = new Client({ connectionString: database.href });
+        await oldSentList.connect();
+        try {
+            await oldSentList.query('UPDATE "AttendanceSession" SET "sentAt" = now() WHERE id = $1', [manualList.sessionId]);
+        } finally {
+            await oldSentList.end();
+        }
+        assert.equal((await (await list(9460)).json()).status, 'closed');
         const reopened = await (await openManual(manual, headers, null)).json();
         assert.equal(reopened.sessionId, manualList.sessionId);
         assert.equal(reopened.status, 'open');
@@ -1223,9 +1239,16 @@ async function main() {
             const value = await (await list(9460)).json();
             return value.status === 'open' && value.sessionId === manualList.sessionId && value.totalPresent === 1;
         });
+        assert.ok((await request(simulator + '/test/availability', { json: { studentAlbumFilter: false } })).ok);
+        await emit('s68002', scanNow(), '49701');
+        await waitFor('student card is recorded even after the album timetable filter is retired', async () => {
+            const value = await (await list(9460)).json();
+            return value.students.some(({ username }) => username === 's68002');
+        });
         await emit('WISYNC_1', new Date(Math.max(Date.parse(cardReopenedAt) + 1_000, Date.parse(scanNow()))).toISOString(), '49704');
         await waitFor('lecturer card closes the reopened list', async () =>
             (await (await list(9460)).json()).status === 'closed');
+        assert.ok((await request(simulator + '/test/availability', { json: { studentAlbumFilter: true } })).ok);
         console.log('Panel and cards reopen and close the same list while retaining attendance.');
 
         assert.equal((await request(groupsUrl + '/' + groupId, { method: 'DELETE', headers })).status, 204);

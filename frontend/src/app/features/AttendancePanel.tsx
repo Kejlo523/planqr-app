@@ -16,7 +16,6 @@ import {
   fetchLessonAttendanceList,
   openAttendanceSession,
   removeAttendanceSessionUser,
-  sendAttendanceSession,
 } from "../services/attendanceService";
 
 export default function AttendancePanel() {
@@ -109,24 +108,6 @@ export default function AttendancePanel() {
     }
   };
 
-  const sendCurrentSession = async () => {
-    if (!draft.sessionId) {
-      return;
-    }
-
-    setIsLoading(true);
-    setError(null);
-
-    try {
-      applyAttendanceList(await sendAttendanceSession(draft.sessionId));
-    } catch (sendError) {
-      console.error("Error sending attendance session:", sendError);
-      setError("Nie udało się przygotować JSON listy obecności.");
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
   const addCurrentSessionUser = async (albumNumber: string, enteredAt: string | null) => {
     if (!draft.sessionId) {
       return false;
@@ -192,7 +173,6 @@ export default function AttendancePanel() {
             void loadAttendance(draft.status === "open" ? draft.sessionId : null);
           }}
           onCloseList={() => void closeCurrentSession()}
-          onSendList={() => void sendCurrentSession()}
           onRefresh={() => void loadAttendance(draft.sessionId)}
           onAddRow={addCurrentSessionUser}
           onRemoveRow={(rowId, userId) => void removeCurrentSessionUser(rowId, userId)}

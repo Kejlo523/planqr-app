@@ -113,6 +113,7 @@ export async function simulateScan(login: string, input: SimulationInput) {
         const attendanceCutoffMinutes = await readAttendanceCutoffMinutes(attendanceDb);
         const attendanceOpenMinutes = await readAttendanceOpenMinutes(attendanceDb);
         let candidates: Lesson[] = [];
+        let studentScheduleUnsupported = false;
         if (card.isLecturer && (!configured || direction === 'ENTRY')) {
             if (input.source === 'demo') {
                 const demoStart = Date.parse(events.find((item) => item.source === 'demo')?.occurredAt ?? event.occurredAt);
@@ -127,7 +128,9 @@ export async function simulateScan(login: string, input: SimulationInput) {
                     : await findLecturerLessons(card.login, profile, at, env.ZUT_SCHEDULE_STUDENT_URL, attendanceOpenMinutes);
             }
         } else if (input.source === 'live' && !card.isLecturer && card.album) {
-            candidates = await findStudentLessons(card.album, at, env.ZUT_SCHEDULE_STUDENT_URL, MAX_ATTENDANCE_OPEN_MINUTES);
+            const studentLessons = await findStudentLessons(card.album, at, env.ZUT_SCHEDULE_STUDENT_URL, MAX_ATTENDANCE_OPEN_MINUTES);
+            studentScheduleUnsupported = studentLessons === null;
+            candidates = studentLessons ?? [];
         }
         const simulatedRoom = scope ? `${scope}:${input.source}` : JSON.stringify([input.source, entry?.id ?? input.readerId]);
         event.scan = {
@@ -138,7 +141,7 @@ export async function simulateScan(login: string, input: SimulationInput) {
             attendanceCutoffMinutes,
             attendanceOpenMinutes,
             occurredAt: at, candidates, selectedKey: null,
-            resolution: input.source === 'demo' ? 'none' : candidates.length ? 'matched' : 'no_match',
+            resolution: input.source === 'demo' || studentScheduleUnsupported ? 'none' : candidates.length ? 'matched' : 'no_match',
         };
         const scans = events.flatMap((item) => item.scan?.roomKey === simulatedRoom ? [item.scan] : []);
         const timeline = buildTimeline([...scans, event.scan], new Map());

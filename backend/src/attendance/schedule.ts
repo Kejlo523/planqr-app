@@ -76,15 +76,17 @@ export async function findLessons(
 }
 
 const studentScheduleCache = new Map<string, { expiresAt: number; lessons: Lesson[] }>();
-const pendingStudentSchedules = new Map<string, Promise<Lesson[]>>();
+const pendingStudentSchedules = new Map<string, Promise<Lesson[] | null>>();
+const unsupportedStudentSources = new Map<string, number>();
 const STUDENT_SCHEDULE_CACHE_MS = 60_000;
 
 export async function findStudentLessons(
     album: string, at: Date, source = env.ZUT_SCHEDULE_STUDENT_URL,
     attendanceOpenMinutes = DEFAULT_ATTENDANCE_OPEN_MINUTES,
-): Promise<Lesson[]> {
+): Promise<Lesson[] | null> {
+    if ((unsupportedStudentSources.get(source) ?? 0) > Date.now()) return null;
     const date = DateTime.fromJSDate(at, { zone: CAMPUS_ZONE }).toISODate();
-    const cacheKey = `${album.trim()}::${date}`;
+    const cacheKey = JSON.stringify([source, album.trim(), date]);
     const cached = studentScheduleCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) {
         return openableLessons(cached.lessons, at, attendanceOpenMinutes);
@@ -102,10 +104,17 @@ export async function findStudentLessons(
             }
             studentScheduleCache.set(cacheKey, { expiresAt: Date.now() + STUDENT_SCHEDULE_CACHE_MS, lessons });
             return lessons;
+        }).catch((error: unknown) => {
+            if (!axios.isAxiosError(error) || error.response?.status !== 400) throw error;
+            const message = error.response.data?.error;
+            if (typeof message !== 'string' || !/parametr\s+number\s+nie jest obsługiwany/i.test(message)) throw error;
+            unsupportedStudentSources.set(source, Date.now() + STUDENT_SCHEDULE_CACHE_MS);
+            return null;
         }).finally(() => pendingStudentSchedules.delete(cacheKey));
         pendingStudentSchedules.set(cacheKey, request);
     }
-    return openableLessons(await request, at, attendanceOpenMinutes);
+    const lessons = await request;
+    return lessons && openableLessons(lessons, at, attendanceOpenMinutes);
 }
 
 export const foldName = (value: string) => value.toLowerCase().normalize('NFKD')

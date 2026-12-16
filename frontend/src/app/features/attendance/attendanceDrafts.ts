@@ -6,12 +6,11 @@ import type {
 } from "../../services/attendanceService";
 
 export type AttendanceSource = "scanner" | "manual";
-export type AttendanceDraftStatus = "idle" | "open" | "closed" | "sent";
+export type AttendanceDraftStatus = "idle" | "open" | "closed";
 
 export const attendanceStatusLabel: Record<AttendanceDraftStatus, string> = {
   open: "Lista otwarta",
   closed: "Lista zamknięta",
-  sent: "Lista wysłana",
   idle: "Gotowa do otwarcia",
 };
 
@@ -46,7 +45,6 @@ export interface AttendanceDraft {
   exitReaderId?: string | null;
   readerGroup?: boolean;
   rows: AttendanceRow[];
-  sentAt?: string | null;
   loadedAt?: string | null;
   doorId?: string | null;
   lecturerUsername?: string | null;
@@ -91,7 +89,6 @@ export const createAttendanceDraft = (
     sessionId: null,
     lessonId: normalizedLessonId || null,
     rows: [],
-    sentAt: null,
     loadedAt: null,
     doorId: room?.trim() || null,
     lecturerUsername: null,
@@ -105,13 +102,8 @@ export const createAttendanceDraft = (
   };
 };
 
-const resolveDraftStatus = (status: AttendanceListStatus): AttendanceDraftStatus => {
-  if (status === "closed" || status === "sent") {
-    return status;
-  }
-
-  return "open";
-};
+const resolveDraftStatus = (status: AttendanceListStatus): AttendanceDraftStatus =>
+  status === "open" ? "open" : "closed";
 
 const resolveRowSource = (source: AttendanceStudentSource): AttendanceSource =>
   source === "manual" ? "manual" : "scanner";
@@ -168,9 +160,6 @@ export const applyAttendanceListToDraft = (
   readerGroup: attendanceList.readerGroup,
   rows: createScannerAttendanceRows(attendanceList.students),
   loadedAt: attendanceList.generatedAt,
-  sentAt: attendanceList.status === "sent"
-    ? attendanceList.closedAt ?? attendanceList.generatedAt
-    : current.sentAt,
   doorId: attendanceList.doorId,
   lecturerUsername: attendanceList.lecturerUsername,
   lecturerDisplayName: attendanceList.lecturerDisplayName,

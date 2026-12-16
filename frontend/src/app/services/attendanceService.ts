@@ -1,4 +1,4 @@
-export type AttendanceListStatus = "open" | "closed" | "sent" | string;
+export type AttendanceListStatus = "open" | "closed";
 export type AttendanceStudentSource = "scanner" | "manual";
 
 export interface LessonAttendanceStudent {
@@ -210,21 +210,6 @@ export const closeAttendanceSession = async (
 
   if (!response.ok) {
     throw new Error(`Failed to close attendance session: ${await getErrorText(response)}`);
-  }
-
-  return response.json();
-};
-
-export const sendAttendanceSession = async (
-  sessionId: number,
-): Promise<LessonAttendanceList> => {
-  const response = await fetch(`/api/attendance/sessions/${sessionId}/send`, {
-    method: "POST",
-    credentials: "include",
-  });
-
-  if (!response.ok) {
-    throw new Error(`Failed to send attendance session: ${await getErrorText(response)}`);
   }
 
   return response.json();

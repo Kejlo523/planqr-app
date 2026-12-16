@@ -18,7 +18,16 @@ let lastCleanupAt = 0;
 
 const CLEANUP_INTERVAL_MS = 60 * 1000;
 
+/**
+ * The backend is reachable only through the frontend Nginx, which overwrites X-Real-IP and
+ * X-Forwarded-For with the address of the connecting client, so clients cannot choose them.
+ */
 const getClientIp = (req: Request) => {
+    const realIp = req.headers['x-real-ip'];
+    if (typeof realIp === 'string' && realIp.trim()) {
+        return realIp.trim();
+    }
+
     const forwardedFor = req.headers['x-forwarded-for'];
     if (typeof forwardedFor === 'string' && forwardedFor.trim()) {
         return forwardedFor.split(',')[0].trim();

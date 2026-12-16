@@ -3,6 +3,8 @@ import { useParams, useLocation } from 'react-router-dom';
 import './Tablet.css';
 import { fetchMessages } from '../services/messageService';
 import { reportTabletDisplayProfile } from '../services/displayProfileService';
+import { TabletAnnouncementScreen } from './TabletAnnouncement';
+import { useTabletAnnouncements } from './tabletAnnouncements';
 import { QRCodeCanvas } from 'qrcode.react';
 import { appConfig } from '../../config/appConfig';
 
@@ -115,7 +117,8 @@ interface TabletCommandPayload {
   | 'reload'
   | 'registry-reset'
   | 'report-display-profile'
-  | 'messages-updated';
+  | 'messages-updated'
+  | 'announcements-updated';
   hardReload?: boolean;
   path?: string;
   room?: string | null;
@@ -423,6 +426,10 @@ export default function Tablet() {
   const [isLoading, setIsLoading] = useState(true);
 
   const facultyLogo = useMemo(() => getFacultyLogo(roomInfo.room), [roomInfo.room]);
+  const tabletRoomId = !roomInfo.room ? '' : roomInfo.room.startsWith(roomInfo.building)
+    ? roomInfo.room
+    : `${roomInfo.building} ${roomInfo.room}`;
+  const { announcement, refresh: refreshAnnouncements } = useTabletAnnouncements(tabletRoomId);
 
   // Time metrics for calendar view
   const calendarStartHour = 7; // Fixed start hour
@@ -734,6 +741,11 @@ export default function Tablet() {
           void fetchSchedule();
           return;
         }
+
+        if (payload.type === 'announcements-updated') {
+          void refreshAnnouncements();
+          return;
+        }
       } catch (error) {
         console.error('[Tablet] Failed to handle stream payload:', error);
       }
@@ -748,7 +760,7 @@ export default function Tablet() {
       eventSource.removeEventListener('tablet-command', handleTabletCommand as EventListener);
       eventSource.close();
     };
-  }, [applyDeviceDisplayConfig, applyNightModeConfig, applyPriorityMessageConfig, currentRouteRoom, currentRouteSecret, deviceId, fetchSchedule, isPreviewMode]);
+  }, [applyDeviceDisplayConfig, applyNightModeConfig, applyPriorityMessageConfig, currentRouteRoom, currentRouteSecret, deviceId, fetchSchedule, isPreviewMode, refreshAnnouncements]);
 
   useEffect(() => {
     if (!deviceId) return;
@@ -857,7 +869,14 @@ export default function Tablet() {
     return currentMinutes >= lastLessonEndMinutes;
   }, [currentDateTime.time, nightModeConfig.blackScreenAfterScheduleEnd, scheduleItems]);
 
-  const isPriority10Active = priorityMessageConfig.enabled && priorityMessageConfig.priority === 10;
+  const imagePriority = priorityMessageConfig.priority ?? 10;
+  const imageMessageActive = priorityMessageConfig.enabled && Boolean(priorityMessageConfig.template);
+  // A manually enabled image counts as priority 10; on equal priority the newer message is shown.
+  const showAnnouncement = Boolean(announcement) && (!imageMessageActive || announcement!.priority > imagePriority
+    || (announcement!.priority === imagePriority
+      && Date.parse(announcement!.startsAt) > Date.parse(priorityMessageConfig.updatedAt ?? '')));
+  const isPriority10Active = (priorityMessageConfig.enabled && priorityMessageConfig.priority === 10)
+    || (showAnnouncement && announcement!.priority === 10);
   const scheduledBlackScreen = (isNightModeActive || isBlackScreenAfterScheduleEndActive) && !isPriority10Active;
   const effectiveBlackScreen =
     blackScreenMode === 'on'
@@ -958,6 +977,10 @@ export default function Tablet() {
   const timelineOffset = Math.min(Math.max(rawTimelineOffset, 0), maxTimelineOffset);
   const currentTimeLineTop = timelineMarkerOffset + currentTimeOffset - timelineOffset;
   const showCurrentTimeLine = nowVal >= calendarStartHour && nowVal <= calendarStartHour + timeSlotsCount;
+  if (showAnnouncement && announcement && !effectiveBlackScreen) {
+    return <TabletAnnouncementScreen announcement={announcement} />;
+  }
+
   if (priorityMessageConfig.enabled && priorityMessageConfig.template && !effectiveBlackScreen) {
     return (
       <div className="tablet-priority-message-screen" role="alert" aria-live="assertive">

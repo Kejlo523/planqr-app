@@ -104,6 +104,40 @@ LIMIT 100;
 
 Klucz zdarzenia chroni przed powtórnym zapisem przy ponowieniu wysyłki. Przetworzone surowe odczyty są usuwane po 30 dniach przez backend. Własna historia obecności ma osobne tabele.
 
+## Zdalne komunikaty
+
+Systemy zewnętrzne wysyłają komunikaty tekstowe na tablety całej uczelni, wydziałów, budynków albo sal. Tablet pokazuje na pełnym ekranie aktywny komunikat o najwyższym priorytecie, a przy równym priorytecie najnowszy. Komunikat z priorytetem 10 pojawia się także w trybie nocnym i po zakończeniu zajęć. Ręcznie włączony komunikat graficzny bez harmonogramu ma priorytet 10.
+
+Administrator zarządza funkcją w **Zarządzanie → Zdalne komunikaty** (`/adminpanel/komunikaty-zdalne`). API przyjmuje zapytania tylko z adresów IP i zakresów CIDR dodanych w tej zakładce, bez logowania. Nginx nadpisuje nagłówki `X-Real-IP` i `X-Forwarded-For` adresem klienta, a backend jest osiągalny tylko przez Nginx. W tej samej zakładce administrator może wysłać i wycofać komunikat ręcznie.
+
+Wydziały, budynki i sale pochodzą z wyszukiwarki sal Planu ZUT. Backend odczytuje je raz na dobę, a przycisk **Odśwież** robi to od razu. Wyszukiwarka zwraca najwyżej 15 sal na zapytanie, więc odczyt wysyła ok. 2700 zapytań. Budynek to część nazwy przed `- `, np. `WI WI1` dla `WI WI1- 308` albo `WA` dla `WA- 124`, bo te same kody budynków występują na różnych wydziałach. Dopóki plan nie został odczytany, cele nie są sprawdzane.
+
+```bash
+curl -X POST https://planqr1.wi.zut.edu.pl/api/announcements \
+  -H "Content-Type: application/json" \
+  -d '{"title":"Ewakuacja","body":"Opuść budynek.","color":"red","priority":10,"scope":"building","targets":["WI WI1"]}'
+```
+
+| Metoda | Działanie |
+| --- | --- |
+| `POST /api/announcements` | Wysyła komunikat i zwraca go z `id` i `status` |
+| `GET /api/announcements` | Aktywne i zaplanowane komunikaty |
+| `DELETE /api/announcements/:id` | Wycofuje komunikat |
+| `GET /api/announcements/targets` | Wydziały, budynki i sale z planu |
+| `GET /api/announcements/display?room=<sala>` | Aktywne komunikaty sali, używane przez tablety |
+
+| Parametr | Opis |
+| --- | --- |
+| `title` | Napis, do 120 znaków, wymagany |
+| `body` | Treść, do 2000 znaków |
+| `color` | `#rrggbb` albo `red`, `orange`, `yellow`, `green`, `blue`, `purple`, `gray`, `black`. Domyślnie `blue` |
+| `priority` | 1–10, domyślnie 5 |
+| `scope` | `university`, `faculty`, `building` albo `room` |
+| `targets` | Tablica albo tekst rozdzielony przecinkami. Pusta dla `university` |
+| `startsAt`, `endsAt` | Opcjonalne daty ISO 8601 z ofsetem. Bez `endsAt` komunikat trwa do wycofania |
+
+API przyjmuje też parametry formularza (`application/x-www-form-urlencoded`). Błędne parametry zwracają `400` z listą `errors`, nieznane cele `400` z `unknownTargets`, a niedozwolony adres `403`. Wysłanie i wycofanie trafiają do logów jako `API: <nazwa systemu>`.
+
 ## Tryb testowy Kantecha
 
 Administrator LDAP może otworzyć `/adminpanel/kantech?dev=1` albo `/adminpanel/kantech?=dev`. Lokalny Compose włącza tryb testowy. W innych środowiskach służy do tego oddzielne ustawienie `KANTECH_DEV_TOOLS=true`.

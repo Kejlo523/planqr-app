@@ -10,6 +10,7 @@ import AccessDenied from "../features/AccessDenied";
 import KantechMonitor from "../features/Registry/KantechMonitor";
 import AdminAuditLog from "../features/Registry/AdminAuditLog";
 import AdminVersion from "../features/Registry/AdminVersion";
+import AdminRemoteAnnouncements from "../features/Registry/AdminRemoteAnnouncements";
 
 export const routes: RouteObject[] = [
     {
@@ -21,6 +22,14 @@ export const routes: RouteObject[] = [
                 element: (
                     <ProtectedRoute requirement="admin">
                         <AdminAuditLog />
+                    </ProtectedRoute>
+                )
+            },
+            {
+                path: 'adminpanel/komunikaty-zdalne',
+                element: (
+                    <ProtectedRoute requirement="admin">
+                        <AdminRemoteAnnouncements />
                     </ProtectedRoute>
                 )
             },

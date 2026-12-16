@@ -132,6 +132,8 @@ export function WorkspaceLayout({ title, login, back, onLogout, navigation, chil
     { label: "Zarządzanie", items: [
       viewItem("schedule", "Ustawienia ekranów"),
       viewItem("priority-gallery", "Komunikaty"),
+      { key: "remote-announcements", label: "Zdalne komunikaty", icon: "fas fa-bullhorn", to: "/adminpanel/komunikaty-zdalne",
+        active: pathname === "/adminpanel/komunikaty-zdalne" },
       viewItem("admins"),
       { key: "audit", label: "Logi", icon: "fas fa-history", to: "/adminpanel/logi", active: pathname === "/adminpanel/logi" },
     ] },

@@ -1396,6 +1396,72 @@ async function main() {
         assert.equal((await list(9001)).status, 200);
         assert.equal((await events('?limit=1')).retentionDays, 7);
         console.log('Group deletions survive restart and attendance history remains available.');
+
+        const announcements = api + '/api/announcements';
+        const adminAnnouncements = announcements + '/admin';
+        const fromIp = (ip) => ({ 'X-Real-IP': ip });
+        assert.equal((await request(adminAnnouncements, { headers: lecturer })).status, 403);
+        assert.equal((await request(adminAnnouncements + '/sources', { headers: lecturer, json: { name: 'x', address: '10.9.0.1' } })).status, 403);
+        assert.equal((await request(announcements, { headers: fromIp('10.9.0.1'), json: { title: 'x', scope: 'university' } })).status, 403);
+        assert.equal((await request(adminAnnouncements + '/plan/refresh', { headers, method: 'POST' })).status, 202);
+        const planRooms = await waitFor('plan rooms read from the simulated plan', async () => {
+            const value = await (await request(adminAnnouncements, { headers })).json();
+            return !value.plan.refreshing && value.plan.rooms === 34 && value.plan;
+        }, 30_000);
+        assert.deepEqual(planRooms.faculties.map(({ code }) => code), ['IiJM', 'SWFiS', 'WA', 'WE', 'WI']);
+        assert.deepEqual(planRooms.faculties.find(({ code }) => code === 'WI').buildings.map(({ code }) => code), ['WI WI1', 'WI WI2']);
+        assert.equal((await request(adminAnnouncements + '/sources', { headers, json: { name: 'Zły', address: '10.9.0.0/40' } })).status, 400);
+        const source = await request(adminAnnouncements + '/sources', { headers, json: { name: 'System alarmowy', address: '10.9.0.0/24' } });
+        assert.equal(source.status, 201);
+        const { id: sourceId } = await source.json();
+        assert.equal((await request(adminAnnouncements + '/sources', { headers, json: { name: 'Ten sam', address: '10.9.0.0/24' } })).status, 409);
+        assert.equal((await request(announcements, { headers: fromIp('10.9.1.1'), json: { title: 'x', scope: 'university' } })).status, 403);
+        const targets = await (await request(announcements + '/targets', { headers: fromIp('10.9.0.7') })).json();
+        assert.ok(targets.faculties.some(({ code }) => code === 'WA'));
+        const invalid = await request(announcements, { headers: fromIp('10.9.0.7'), json: { title: '', scope: 'faculty', priority: 12 } });
+        assert.equal(invalid.status, 400);
+        assert.ok((await invalid.json()).errors.length >= 2);
+        const unknown = await request(announcements, { headers: fromIp('10.9.0.7'), json: { title: 'x', scope: 'building', targets: ['WI WI9'] } });
+        assert.equal(unknown.status, 400);
+        assert.deepEqual((await unknown.json()).unknownTargets, ['WI WI9']);
+        const display = async (room) => (await request(announcements + '/display?' + new URLSearchParams({ room }))).json();
+        const building = await request(announcements, {
+            headers: fromIp('10.9.0.7'),
+            json: { title: 'Ewakuacja', body: 'Opuść budynek.', color: 'red', priority: 10, scope: 'building', targets: 'wi wi1' },
+        });
+        assert.equal(building.status, 201);
+        const evacuation = await building.json();
+        assert.deepEqual([evacuation.color, evacuation.targets, evacuation.source, evacuation.status], ['#c62828', ['WI WI1'], 'System alarmowy', 'active']);
+        const faculty = await (await request(adminAnnouncements + '/announcements', {
+            headers, json: { title: 'Dzień rektorski', color: '#2e7d32', priority: 3, scope: 'faculty', targets: ['WI', 'WA'] },
+        })).json();
+        assert.equal(faculty.source, 'pilot-admin');
+        const scheduled = await (await request(announcements, { headers: fromIp('10.9.0.7'), json: {
+            title: 'Jutro', scope: 'university', startsAt: new Date(Date.now() + 86_400_000).toISOString(),
+        } })).json();
+        assert.equal(scheduled.status, 'scheduled');
+        assert.deepEqual((await display('WI WI1- 100')).map(({ title }) => title), ['Ewakuacja', 'Dzień rektorski']);
+        assert.deepEqual((await display('WI WI2- 126')).map(({ title }) => title), ['Dzień rektorski']);
+        assert.deepEqual((await display('WA- 124')).map(({ title }) => title), ['Dzień rektorski']);
+        assert.deepEqual(await display('WE WEA- 117'), []);
+        assert.equal((await request(announcements + '/display')).status, 400);
+        const current = await (await request(announcements, { headers: fromIp('10.9.0.7') })).json();
+        assert.deepEqual(current.map(({ title }) => title).sort(), ['Dzień rektorski', 'Ewakuacja', 'Jutro']);
+        const cancelled = await request(announcements + '/' + evacuation.id, { headers: fromIp('10.9.0.7'), method: 'DELETE' });
+        assert.equal(cancelled.status, 200);
+        assert.equal((await cancelled.json()).status, 'cancelled');
+        assert.deepEqual((await display('WI WI1- 100')).map(({ title }) => title), ['Dzień rektorski']);
+        assert.equal((await request(adminAnnouncements + '/announcements/' + faculty.id, { headers, method: 'DELETE' })).status, 200);
+        assert.deepEqual(await display('WA- 124'), []);
+        const overview = await (await request(adminAnnouncements, { headers })).json();
+        assert.deepEqual(overview.announcements.map(({ title, status }) => [title, status]),
+            [['Jutro', 'scheduled'], ['Dzień rektorski', 'cancelled'], ['Ewakuacja', 'cancelled']]);
+        assert.ok(overview.sources[0].lastUsedAt);
+        await waitFor('remote announcements in audit', async () => (await events('?category=MESSAGES')).entries.some(
+            ({ actor, action }) => actor === 'API: System alarmowy' && action === 'Wysłano komunikat tekstowy przez API'));
+        assert.equal((await request(adminAnnouncements + '/sources/' + sourceId, { headers, method: 'DELETE' })).status, 204);
+        assert.equal((await request(announcements, { headers: fromIp('10.9.0.7') })).status, 403);
+        console.log('Remote announcements: IP access, plan targets, tablet display, cancellation and audit passed.');
     } finally {
         await Promise.all([...processes].map(stop));
         if (created) await sql.query('DROP DATABASE ' + name + ' WITH (FORCE)');

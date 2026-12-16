@@ -18,6 +18,14 @@ const doors = new Map([
     ['49703', { name: '(01.05.1) RCP05-WI (symulator)', status: 'Device Online' }],
     ['49704', { name: '(01.05.2) RCP05-WI (symulator) - Exit', status: 'Device Online' }],
 ]);
+// Rooms of the simulated plan, named like the ZUT plan: faculty, building, room.
+const planRooms = [
+    ...Array.from({ length: 24 }, (_, index) => 'WI WI1- ' + (100 + index * 10)),
+    ...['10', '25', '126', '127'].map((room) => 'WI WI2- ' + room),
+    ...['117', '408'].map((room) => 'WE WEA- ' + room),
+    ...['124', '312'].map((room) => 'WA- ' + room),
+    'IiJM HS- WF', 'SWFiS HS- 1',
+];
 let scheduleAvailable = true;
 let studentAlbumFilterAvailable = true;
 let readerAvailable = true;
@@ -93,6 +101,13 @@ const routes = async (request, response) => {
             send(response, 200, [[], ...lessons.filter((lesson) => (!teacher || teacher === lesson.teacher)
                 && (!room || room === lesson.room || room === lesson._room_number)
                 && (!number || !Array.isArray(lesson.students) || lesson.students.map(String).includes(number)))]);
+            return;
+        }
+        if (url.pathname === '/schedule.php' && query.get('kind') === 'room') {
+            // Like the ZUT plan: case-insensitive substring search returning at most 15 rooms.
+            const search = (query.get('query') ?? '').toLocaleLowerCase('pl-PL');
+            send(response, 200, planRooms.filter((room) => room.toLocaleLowerCase('pl-PL').includes(search)).slice(0, 15)
+                .map((room) => ({ item: room, id: room, label: room, ile: 0 })));
             return;
         }
         if (url.pathname === '/schedule.php') {

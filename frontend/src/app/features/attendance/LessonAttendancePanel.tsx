@@ -31,6 +31,11 @@ const timeFormat = new Intl.DateTimeFormat("pl-PL", {
 const activityFormat = new Intl.DateTimeFormat("pl-PL", {
   hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit",
 });
+const secondsFormat = new Intl.DateTimeFormat("pl-PL", {
+  hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
+});
+/** The backend accepts a reopening one minute after the lecturer closed the list. */
+const REOPEN_DELAY_MS = 60_000;
 
 export default function LessonAttendancePanel({
   lessonId,
@@ -99,6 +104,16 @@ export default function LessonAttendancePanel({
     if (selectingGroup) readerGroupField.current?.focus();
   }, [selectingGroup]);
 
+  const reopenAt = draft?.status === "closed" && draft.closedAt
+    ? Date.parse(draft.closedAt) + REOPEN_DELAY_MS : NaN;
+  const [, setReopenTick] = useState(0);
+  useEffect(() => {
+    const wait = reopenAt - Date.now();
+    if (!(wait > 0)) return;
+    const timer = window.setTimeout(() => setReopenTick((tick) => tick + 1), wait + 50);
+    return () => window.clearTimeout(timer);
+  }, [reopenAt]);
+
   if (!lessonId || !draft) {
     return (
       <section className={`lesson-attendance lesson-attendance--${layout}`}>
@@ -119,7 +134,9 @@ export default function LessonAttendancePanel({
   const deadline = openingOptions && openingWindow
     ? Date.parse(openingWindow.to) - openingOptions.attendanceCutoffMinutes * 60_000 : NaN;
   const now = Date.now();
-  const canOpen = canPrepareOpening && Boolean(draft.loadedAt) && earliest <= now && now < deadline;
+  const coolingDown = hasSession && now < reopenAt;
+  const canOpen = canPrepareOpening && Boolean(draft.loadedAt) && earliest <= now && now < deadline && !coolingDown;
+  const showCooldown = coolingDown && canPrepareOpening && Boolean(draft.loadedAt) && now < deadline;
   const showGroupPicker = canOpen && selectingGroup && Boolean(openingOptions?.readerGroups.length);
   let statusLabel = attendanceStatusLabel[draft.status];
   if (draft.status === "idle" && canPrepareOpening && openingOptions) {
@@ -291,6 +308,9 @@ export default function LessonAttendancePanel({
       {(hasList || canCheckScan || canOpen) && (
         <footer className="lesson-attendance__footer">
           {draft.truncated && <span className="lesson-attendance__context">Pokazano część wpisów</span>}
+          {showCooldown && <span className="lesson-attendance__context" role="status">
+            Ponowne otwarcie od {secondsFormat.format(new Date(reopenAt))}
+          </span>}
           <div className="lesson-attendance__footer-actions">
             {canClose && <button type="button" className="admin-button admin-button--primary admin-button--small"
               disabled={isLoading} onClick={onCloseList}>Zamknij listę</button>}
@@ -302,6 +322,8 @@ export default function LessonAttendancePanel({
               disabled={isLoading} onClick={onCheckScan}>Sprawdź odbicie</button>}
             {canOpen && !showGroupPicker && <button type="button" className="admin-button admin-button--primary admin-button--small"
               disabled={isLoading} onClick={startOpening}>{hasSession ? "Otwórz ponownie" : "Otwórz listę"}</button>}
+            {showCooldown && <button type="button" className="admin-button admin-button--primary admin-button--small"
+              disabled>Otwórz ponownie</button>}
           </div>
         </footer>
       )}

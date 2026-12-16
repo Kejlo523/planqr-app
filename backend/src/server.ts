@@ -14,6 +14,7 @@ import attendanceRoutes from "./routes/attendanceRoutes";
 import adminRoutes from "./routes/adminRoutes";
 import auditRoutes from "./routes/auditRoutes";
 import statusRoutes from "./routes/statusRoutes";
+import announcementRoutes from "./routes/announcementRoutes";
 import cookieParser from "cookie-parser";
 import https from "https";
 import fs from "fs";
@@ -26,6 +27,7 @@ import { kantechDevRoutes } from './routes/kantechDevRoutes';
 import { startAttendanceJob, startKantechIngestionJob } from './attendance/store';
 import { ensureReaderSetup } from './attendance/readers';
 import { startAuditCleanup } from './services/auditLogService';
+import { startPlanRoomJob } from './announcements/announcementStore';
 
 
 const app = express();
@@ -62,6 +64,7 @@ app.use('/api/audit', auditRoutes);
 app.use('/api/registry', registryRoutes);
 app.use('/api/Lesson', lessonRoutes);
 app.use('/api/attendance', attendanceRoutes);
+app.use('/api/announcements', announcementRoutes);
 app.use('/api/kantech/events', kantechEvents);
 app.use('/api/kantech/readers', kantechReaders);
 app.use('/api/kantech/settings', kantechSettings);
@@ -124,6 +127,7 @@ if (env.KANTECH_MODE !== 'off') {
 startKantechIngestionJob();
 startAttendanceJob();
 startAuditCleanup();
+if (env.NODE_ENV !== "test") startPlanRoomJob();
 
 
 

@@ -102,6 +102,44 @@
     background: #000;
   }
 
+  .tablet-announcement-screen {
+    position: fixed;
+    inset: 0;
+    z-index: 10000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100vw;
+    height: 100vh;
+    height: 100dvh;
+    padding: 6vmin;
+    box-sizing: border-box;
+    overflow: hidden;
+    text-align: center;
+  }
+
+  .tablet-announcement-screen__content {
+    max-width: 90vw;
+    max-height: 100%;
+    overflow: hidden;
+  }
+
+  .tablet-announcement-screen__title {
+    margin: 0;
+    font-size: clamp(2.5rem, 9vmin, 7rem);
+    font-weight: 800;
+    line-height: 1.1;
+    overflow-wrap: anywhere;
+  }
+
+  .tablet-announcement-screen__body {
+    margin: 4vmin 0 0;
+    font-size: clamp(1.4rem, 4.5vmin, 3.5rem);
+    line-height: 1.35;
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+  }
+
   /* Scaling for tablets 1280x800 (and 140% simulated scale on FHD monitors) */
   @media (max-width: 1366px),
   (max-height: 850px) {

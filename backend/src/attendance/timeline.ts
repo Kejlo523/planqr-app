@@ -60,6 +60,7 @@ export interface Session {
 const MINUTE = 60_000;
 const READER_DEBOUNCE = 3_000;
 const SINGLE_READER_CLOSE_DELAY = 60_000;
+export const REOPEN_DELAY = 60_000;
 
 export const ATTENDANCE_RULES_VERSION = 2;
 export const MANUAL_ATTENDANCE_OPEN = 'manual_open';
@@ -92,6 +93,8 @@ export function buildTimeline(scans: Scan[], legacyManualCloses: ReadonlyMap<str
     const sessions = new Map<string, Session>();
     const outcomes = new Map<string, string>();
     const previousTap = new Map<string, number>();
+    // When each list was last closed by its lecturer, to keep a minute between closing and reopening it.
+    const lastClosedAt = new Map<string, number>();
     let active: Session | undefined;
     let openedAt = 0;
     const panelOrder = (scan: Scan) => scan.resolution === MANUAL_ATTENDANCE_CLOSE ? 0
@@ -121,6 +124,7 @@ export function buildTimeline(scans: Scan[], legacyManualCloses: ReadonlyMap<str
         if (scan.resolution === MANUAL_ATTENDANCE_CLOSE) {
             if (active && active.opener.login === scan.login && active.key === scan.selectedKey) {
                 active.closesAt = new Date(at);
+                lastClosedAt.set(active.key, at);
                 active = undefined;
                 outcomes.set(scan.id, 'closed');
             } else {
@@ -216,6 +220,7 @@ export function buildTimeline(scans: Scan[], legacyManualCloses: ReadonlyMap<str
             const atExit = scan.readerDirection === 'EXIT' && (grouped || scan.readerId === exitReaderId);
             if (owner && (singleReaderClose || atExit || (!currentSession && !exitReaderId))) {
                 active.closesAt = scan.occurredAt;
+                lastClosedAt.set(active.key, at);
                 active = undefined;
                 outcomes.set(scan.id, 'closed');
                 continue;
@@ -275,6 +280,12 @@ export function buildTimeline(scans: Scan[], legacyManualCloses: ReadonlyMap<str
         const existing = sessions.get(key);
         if (existing && !currentRules) {
             outcomes.set(scan.id, 'already_closed');
+            continue;
+        }
+        const closedAt = lastClosedAt.get(key);
+        // Openings decided before the cooldown existed keep their outcome on replay.
+        if (closedAt !== undefined && at - closedAt < REOPEN_DELAY && scan.outcome !== 'opened') {
+            outcomes.set(scan.id, 'reopen_too_soon');
             continue;
         }
         const plannedEnd = !currentRules && scan.exitReaderId ? null : new Date(endOfAttendance(lesson.end));

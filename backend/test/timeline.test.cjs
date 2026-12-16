@@ -343,7 +343,7 @@ test('one reader closes only for the lecturer at least 60 seconds after opening'
     assert.deepEqual([...session.members.keys()], ['n57796']);
 });
 
-test('cards and the panel can reopen the same list repeatedly, keeping its attendance and ignoring taps between openings', () => {
+test('cards and the panel can reopen the same list a minute after closing, keeping its attendance and ignoring taps between openings', () => {
     const roomKey = 'group:1';
     const key = JSON.stringify([roomKey, 'lecturer', lesson.key]);
     const tap = (id, at, login = 'lecturer') => ({
@@ -355,28 +355,65 @@ test('cards and the panel can reopen the same list repeatedly, keeping its atten
         tap('first-student', '10:00:10', 'first'),
         { ...tap('panel-close', '10:00:40'), resolution: MANUAL_ATTENDANCE_CLOSE, selectedKey: key },
         tap('outside', '10:00:41', 'outside'),
-        tap('card-reopen', '10:00:45'),
-        tap('second-student', '10:00:50', 'second'),
-        tap('too-soon-after-reopening', '10:01:00'),
-        tap('card-close', '10:01:45'),
-        { ...tap('panel-reopen', '10:01:46'), resolution: MANUAL_ATTENDANCE_OPEN, selectedKey: lesson.key },
-        tap('first-student-again', '10:01:55', 'first'),
-        { ...tap('second-panel-close', '10:02:00'), resolution: MANUAL_ATTENDANCE_CLOSE, selectedKey: key },
+        tap('card-reopen-too-soon', '10:00:45'),
+        { ...tap('just-before-cooldown', '10:01:39'), occurredAt: new Date('2026-11-18T10:01:39.999Z') },
+        tap('card-reopen', '10:01:40'),
+        tap('second-student', '10:01:50', 'second'),
+        tap('too-soon-after-reopening', '10:02:00'),
+        tap('card-close', '10:02:45'),
+        { ...tap('panel-reopen-too-soon', '10:02:46'), resolution: MANUAL_ATTENDANCE_OPEN, selectedKey: lesson.key },
+        { ...tap('panel-reopen', '10:03:45'), resolution: MANUAL_ATTENDANCE_OPEN, selectedKey: lesson.key },
+        tap('first-student-again', '10:03:55', 'first'),
+        { ...tap('second-panel-close', '10:04:00'), resolution: MANUAL_ATTENDANCE_CLOSE, selectedKey: key },
     ];
     const { sessions, outcomes } = buildTimeline(events.reverse(), new Map());
     assert.equal(sessions.size, 1);
     const session = sessions.get(key);
     assert.equal(session.openedAt.toISOString(), start);
-    assert.equal(session.closesAt.toISOString(), time('10:02:00'));
+    assert.equal(session.closesAt.toISOString(), time('10:04:00'));
     assert.deepEqual([...session.members.keys()], ['first', 'second']);
     assert.equal(session.members.get('first').count, 1);
     assert.equal(outcomes.get('panel-close'), 'closed');
     assert.equal(outcomes.get('outside'), 'no_session');
+    assert.equal(outcomes.get('card-reopen-too-soon'), 'reopen_too_soon');
+    assert.equal(outcomes.get('just-before-cooldown'), 'reopen_too_soon');
     assert.equal(outcomes.get('card-reopen'), 'opened');
     assert.equal(outcomes.get('too-soon-after-reopening'), 'close_too_soon');
     assert.equal(outcomes.get('card-close'), 'closed');
+    assert.equal(outcomes.get('panel-reopen-too-soon'), 'reopen_too_soon');
     assert.equal(outcomes.get('panel-reopen'), 'opened');
     assert.equal(outcomes.get('second-panel-close'), 'closed');
+});
+
+test('the reopening cooldown applies only to the closed list and keeps openings saved before it', () => {
+    const roomKey = 'group:1';
+    const other = { ...lesson, key: 'second', id: '43' };
+    const tap = (id, at, login = 'lecturer', extra = {}) => ({
+        ...scan(id, time(at), login, [login === 'lecturer' ? lesson : other]),
+        scheduleId: '123', isLecturer: true, roomKey, readerDirection: 'ENTRY', exitReaderId: '49919',
+        rulesVersion: ATTENDANCE_RULES_VERSION, ...extra,
+    });
+    const closeFirst = (id, at) => ({
+        ...tap(id, at), resolution: MANUAL_ATTENDANCE_CLOSE, selectedKey: JSON.stringify([roomKey, 'lecturer', lesson.key]),
+    });
+    const handover = buildTimeline([
+        tap('open', '10:00:00'),
+        closeFirst('close', '10:01:00'),
+        tap('other-lecturer', '10:01:05', 'next'),
+        { ...closeFirst('other-close', '10:02:30'), login: 'next', selectedKey: JSON.stringify([roomKey, 'next', other.key]) },
+        tap('next-lesson', '10:02:35', 'lecturer', { candidates: [other] }),
+    ], new Map());
+    assert.equal(handover.outcomes.get('other-lecturer'), 'opened');
+    assert.equal(handover.outcomes.get('other-close'), 'closed');
+    assert.equal(handover.outcomes.get('next-lesson'), 'opened');
+
+    const replay = (outcome) => buildTimeline([
+        tap('open', '10:00:00'),
+        closeFirst('close', '10:01:00'),
+        tap('reopen', '10:01:10', 'lecturer', outcome ? { outcome } : {}),
+    ], new Map()).outcomes.get('reopen');
+    assert.equal(replay(), 'reopen_too_soon');
+    assert.equal(replay('opened'), 'opened');
 });
 
 test('replays a legacy panel closure without reopening from old rejected taps', () => {

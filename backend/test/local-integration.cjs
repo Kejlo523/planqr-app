@@ -52,6 +52,9 @@ async function waitFor(label, check, timeout = 12_000) {
     throw new Error('Timed out waiting for ' + label);
 }
 
+/** A lecturer may reopen a list one minute after closing it. */
+const reopenCooldown = (closedAt) => delay(Math.max(0, Date.parse(closedAt) + 60_000 + 500 - Date.now()));
+
 function request(path, { json, method, headers } = {}) {
     return fetch(path, {
         method: method ?? (json === undefined ? 'GET' : 'POST'),
@@ -189,7 +192,7 @@ async function browserSmoke(api, simulator, password, directory, simulatedStuden
         const anotherTablet = String(previewTablets[0]);
         await tabletPicker.selectOption(anotherTablet);
         await page.waitForURL((target) => target.searchParams.get('deviceId') === anotherTablet);
-        assert.equal(await tabletPicker.inputValue(), anotherTablet);
+        await waitFor('another tablet in picker', async () => (await tabletPicker.inputValue()) === anotherTablet);
         console.log('Tablet preview exposes every paired device and keeps the chosen tablet after reload.');
 
         await page.setViewportSize({ width: 1200, height: 780 });
@@ -529,7 +532,14 @@ async function browserSmoke(api, simulator, password, directory, simulatedStuden
         await manualPanel.getByText('Lista zamknięta', { exact: true }).waitFor();
         await manualPanel.getByRole('button', { name: 'Pobierz XLSX', exact: true }).waitFor();
         assert.equal(await manualPanel.getByRole('button', { name: 'Wyślij listę', exact: true }).count(), 0);
-        await manualPanel.getByRole('button', { name: 'Otwórz ponownie', exact: true }).click();
+        const browserClosedAt = new Date().toISOString();
+        const reopenButton = manualPanel.getByRole('button', { name: 'Otwórz ponownie', exact: true });
+        await manualPanel.getByRole('status').filter({ hasText: /^Ponowne otwarcie od \d\d:\d\d:\d\d$/ }).waitFor();
+        assert.ok(await reopenButton.isDisabled());
+        await reopenCooldown(browserClosedAt);
+        await page.clock.setFixedTime(new Date());
+        await waitFor('reopen button after the cooldown', () => reopenButton.isEnabled());
+        await reopenButton.click();
         await manualPanel.getByText('Lista otwarta', { exact: true }).waitFor();
         await manualPanel.getByRole('button', { name: 'Zamknij listę', exact: true }).click();
         await manualPanel.getByText('Lista zamknięta', { exact: true }).waitFor();
@@ -1253,14 +1263,23 @@ async function main() {
             await oldSentList.end();
         }
         assert.equal((await (await list(9460)).json()).status, 'closed');
+        const tooSoon = await openManual(manual, headers, null);
+        assert.equal(tooSoon.status, 409);
+        assert.equal((await tooSoon.json()).message, 'Listę można ponownie otworzyć minutę po jej zamknięciu.');
+        await reopenCooldown(closedManually.closedAt);
         const reopened = await (await openManual(manual, headers, null)).json();
         assert.equal(reopened.sessionId, manualList.sessionId);
         assert.equal(reopened.status, 'open');
         assert.equal(reopened.readerGroup, true);
         assert.deepEqual(reopened.students.map(({ username }) => username), ['s68001']);
-        assert.equal((await (await closeManual(headers)).json()).status, 'closed');
+        const closedAgain = await (await closeManual(headers)).json();
+        assert.equal(closedAgain.status, 'closed');
         assert.ok((await request(simulator + '/test/schedule', { json: [manual] })).ok);
         // SmartService reports whole seconds, so the simulated tap must be later than the panel action.
+        await emit('WISYNC_1', scanNow(), '49703');
+        await waitFor('lecturer card is refused within a minute of closing', async () =>
+            (await live()).events.some(({ readerId, outcome }) => readerId === '49703' && outcome === 'reopen_too_soon'));
+        await reopenCooldown(closedAgain.closedAt);
         const cardReopenedAt = scanNow();
         await emit('WISYNC_1', cardReopenedAt, '49703');
         await waitFor('lecturer card reopens the list closed from the panel', async () => {
@@ -1377,6 +1396,72 @@ async function main() {
         assert.equal((await list(9001)).status, 200);
         assert.equal((await events('?limit=1')).retentionDays, 7);
         console.log('Group deletions survive restart and attendance history remains available.');
+
+        const announcements = api + '/api/announcements';
+        const adminAnnouncements = announcements + '/admin';
+        const fromIp = (ip) => ({ 'X-Real-IP': ip });
+        assert.equal((await request(adminAnnouncements, { headers: lecturer })).status, 403);
+        assert.equal((await request(adminAnnouncements + '/sources', { headers: lecturer, json: { name: 'x', address: '10.9.0.1' } })).status, 403);
+        assert.equal((await request(announcements, { headers: fromIp('10.9.0.1'), json: { title: 'x', scope: 'university' } })).status, 403);
+        assert.equal((await request(adminAnnouncements + '/plan/refresh', { headers, method: 'POST' })).status, 202);
+        const planRooms = await waitFor('plan rooms read from the simulated plan', async () => {
+            const value = await (await request(adminAnnouncements, { headers })).json();
+            return !value.plan.refreshing && value.plan.rooms === 34 && value.plan;
+        }, 30_000);
+        assert.deepEqual(planRooms.faculties.map(({ code }) => code), ['IiJM', 'SWFiS', 'WA', 'WE', 'WI']);
+        assert.deepEqual(planRooms.faculties.find(({ code }) => code === 'WI').buildings.map(({ code }) => code), ['WI WI1', 'WI WI2']);
+        assert.equal((await request(adminAnnouncements + '/sources', { headers, json: { name: 'Zły', address: '10.9.0.0/40' } })).status, 400);
+        const source = await request(adminAnnouncements + '/sources', { headers, json: { name: 'System alarmowy', address: '10.9.0.0/24' } });
+        assert.equal(source.status, 201);
+        const { id: sourceId } = await source.json();
+        assert.equal((await request(adminAnnouncements + '/sources', { headers, json: { name: 'Ten sam', address: '10.9.0.0/24' } })).status, 409);
+        assert.equal((await request(announcements, { headers: fromIp('10.9.1.1'), json: { title: 'x', scope: 'university' } })).status, 403);
+        const targets = await (await request(announcements + '/targets', { headers: fromIp('10.9.0.7') })).json();
+        assert.ok(targets.faculties.some(({ code }) => code === 'WA'));
+        const invalid = await request(announcements, { headers: fromIp('10.9.0.7'), json: { title: '', scope: 'faculty', priority: 12 } });
+        assert.equal(invalid.status, 400);
+        assert.ok((await invalid.json()).errors.length >= 2);
+        const unknown = await request(announcements, { headers: fromIp('10.9.0.7'), json: { title: 'x', scope: 'building', targets: ['WI WI9'] } });
+        assert.equal(unknown.status, 400);
+        assert.deepEqual((await unknown.json()).unknownTargets, ['WI WI9']);
+        const display = async (room) => (await request(announcements + '/display?' + new URLSearchParams({ room }))).json();
+        const building = await request(announcements, {
+            headers: fromIp('10.9.0.7'),
+            json: { title: 'Ewakuacja', body: 'Opuść budynek.', color: 'red', priority: 10, scope: 'building', targets: 'wi wi1' },
+        });
+        assert.equal(building.status, 201);
+        const evacuation = await building.json();
+        assert.deepEqual([evacuation.color, evacuation.targets, evacuation.source, evacuation.status], ['#c62828', ['WI WI1'], 'System alarmowy', 'active']);
+        const faculty = await (await request(adminAnnouncements + '/announcements', {
+            headers, json: { title: 'Dzień rektorski', color: '#2e7d32', priority: 3, scope: 'faculty', targets: ['WI', 'WA'] },
+        })).json();
+        assert.equal(faculty.source, 'pilot-admin');
+        const scheduled = await (await request(announcements, { headers: fromIp('10.9.0.7'), json: {
+            title: 'Jutro', scope: 'university', startsAt: new Date(Date.now() + 86_400_000).toISOString(),
+        } })).json();
+        assert.equal(scheduled.status, 'scheduled');
+        assert.deepEqual((await display('WI WI1- 100')).map(({ title }) => title), ['Ewakuacja', 'Dzień rektorski']);
+        assert.deepEqual((await display('WI WI2- 126')).map(({ title }) => title), ['Dzień rektorski']);
+        assert.deepEqual((await display('WA- 124')).map(({ title }) => title), ['Dzień rektorski']);
+        assert.deepEqual(await display('WE WEA- 117'), []);
+        assert.equal((await request(announcements + '/display')).status, 400);
+        const current = await (await request(announcements, { headers: fromIp('10.9.0.7') })).json();
+        assert.deepEqual(current.map(({ title }) => title).sort(), ['Dzień rektorski', 'Ewakuacja', 'Jutro']);
+        const cancelled = await request(announcements + '/' + evacuation.id, { headers: fromIp('10.9.0.7'), method: 'DELETE' });
+        assert.equal(cancelled.status, 200);
+        assert.equal((await cancelled.json()).status, 'cancelled');
+        assert.deepEqual((await display('WI WI1- 100')).map(({ title }) => title), ['Dzień rektorski']);
+        assert.equal((await request(adminAnnouncements + '/announcements/' + faculty.id, { headers, method: 'DELETE' })).status, 200);
+        assert.deepEqual(await display('WA- 124'), []);
+        const overview = await (await request(adminAnnouncements, { headers })).json();
+        assert.deepEqual(overview.announcements.map(({ title, status }) => [title, status]),
+            [['Jutro', 'scheduled'], ['Dzień rektorski', 'cancelled'], ['Ewakuacja', 'cancelled']]);
+        assert.ok(overview.sources[0].lastUsedAt);
+        await waitFor('remote announcements in audit', async () => (await events('?category=MESSAGES')).entries.some(
+            ({ actor, action }) => actor === 'API: System alarmowy' && action === 'Wysłano komunikat tekstowy przez API'));
+        assert.equal((await request(adminAnnouncements + '/sources/' + sourceId, { headers, method: 'DELETE' })).status, 204);
+        assert.equal((await request(announcements, { headers: fromIp('10.9.0.7') })).status, 403);
+        console.log('Remote announcements: IP access, plan targets, tablet display, cancellation and audit passed.');
     } finally {
         await Promise.all([...processes].map(stop));
         if (created) await sql.query('DROP DATABASE ' + name + ' WITH (FORCE)');

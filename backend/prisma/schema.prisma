@@ -419,3 +419,45 @@ model AttendanceMember {
 
   @@unique([sessionId, login])
 }
+
+/// An address or CIDR range allowed to call the remote announcement API.
+model RemoteAnnouncementSource {
+  id         Int       @id @default(autoincrement())
+  name       String
+  address    String    @unique
+  createdAt  DateTime  @default(now()) @db.Timestamptz(3)
+  createdBy  String?
+  lastUsedAt DateTime? @db.Timestamptz(3)
+}
+
+/// A text announcement shown on tablets of the whole university, faculties, buildings or rooms.
+model RemoteAnnouncement {
+  id          String    @id
+  title       String
+  body        String    @default("")
+  color       String    @db.VarChar(7)
+  priority    Int
+  scope       String
+  targets     String[]  @default([])
+  startsAt    DateTime  @db.Timestamptz(3)
+  endsAt      DateTime? @db.Timestamptz(3)
+  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
+  source      String
+  sourceIp    String?
+  cancelledAt DateTime? @db.Timestamptz(3)
+  cancelledBy String?
+
+  @@index([cancelledAt, endsAt])
+}
+
+/// Rooms read from the ZUT plan, refreshed daily.
+model PlanRoom {
+  id          String   @id
+  faculty     String
+  building    String
+  room        String
+  refreshedAt DateTime @db.Timestamptz(3)
+
+  @@index([faculty])
+  @@index([building])
+}

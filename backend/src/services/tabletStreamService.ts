@@ -20,7 +20,8 @@ export interface TabletCommand {
         | 'reload'
         | 'registry-reset'
         | 'report-display-profile'
-        | 'messages-updated';
+        | 'messages-updated'
+        | 'announcements-updated';
     issuedAt: string;
     hardReload?: boolean;
     reason?: string;

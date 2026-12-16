@@ -52,6 +52,9 @@ async function waitFor(label, check, timeout = 12_000) {
     throw new Error('Timed out waiting for ' + label);
 }
 
+/** A lecturer may reopen a list one minute after closing it. */
+const reopenCooldown = (closedAt) => delay(Math.max(0, Date.parse(closedAt) + 60_000 + 500 - Date.now()));
+
 function request(path, { json, method, headers } = {}) {
     return fetch(path, {
         method: method ?? (json === undefined ? 'GET' : 'POST'),
@@ -189,7 +192,7 @@ async function browserSmoke(api, simulator, password, directory, simulatedStuden
         const anotherTablet = String(previewTablets[0]);
         await tabletPicker.selectOption(anotherTablet);
         await page.waitForURL((target) => target.searchParams.get('deviceId') === anotherTablet);
-        assert.equal(await tabletPicker.inputValue(), anotherTablet);
+        await waitFor('another tablet in picker', async () => (await tabletPicker.inputValue()) === anotherTablet);
         console.log('Tablet preview exposes every paired device and keeps the chosen tablet after reload.');
 
         await page.setViewportSize({ width: 1200, height: 780 });
@@ -529,7 +532,14 @@ async function browserSmoke(api, simulator, password, directory, simulatedStuden
         await manualPanel.getByText('Lista zamknięta', { exact: true }).waitFor();
         await manualPanel.getByRole('button', { name: 'Pobierz XLSX', exact: true }).waitFor();
         assert.equal(await manualPanel.getByRole('button', { name: 'Wyślij listę', exact: true }).count(), 0);
-        await manualPanel.getByRole('button', { name: 'Otwórz ponownie', exact: true }).click();
+        const browserClosedAt = new Date().toISOString();
+        const reopenButton = manualPanel.getByRole('button', { name: 'Otwórz ponownie', exact: true });
+        await manualPanel.getByRole('status').filter({ hasText: /^Ponowne otwarcie od \d\d:\d\d:\d\d$/ }).waitFor();
+        assert.ok(await reopenButton.isDisabled());
+        await reopenCooldown(browserClosedAt);
+        await page.clock.setFixedTime(new Date());
+        await waitFor('reopen button after the cooldown', () => reopenButton.isEnabled());
+        await reopenButton.click();
         await manualPanel.getByText('Lista otwarta', { exact: true }).waitFor();
         await manualPanel.getByRole('button', { name: 'Zamknij listę', exact: true }).click();
         await manualPanel.getByText('Lista zamknięta', { exact: true }).waitFor();
@@ -1253,14 +1263,23 @@ async function main() {
             await oldSentList.end();
         }
         assert.equal((await (await list(9460)).json()).status, 'closed');
+        const tooSoon = await openManual(manual, headers, null);
+        assert.equal(tooSoon.status, 409);
+        assert.equal((await tooSoon.json()).message, 'Listę można ponownie otworzyć minutę po jej zamknięciu.');
+        await reopenCooldown(closedManually.closedAt);
         const reopened = await (await openManual(manual, headers, null)).json();
         assert.equal(reopened.sessionId, manualList.sessionId);
         assert.equal(reopened.status, 'open');
         assert.equal(reopened.readerGroup, true);
         assert.deepEqual(reopened.students.map(({ username }) => username), ['s68001']);
-        assert.equal((await (await closeManual(headers)).json()).status, 'closed');
+        const closedAgain = await (await closeManual(headers)).json();
+        assert.equal(closedAgain.status, 'closed');
         assert.ok((await request(simulator + '/test/schedule', { json: [manual] })).ok);
         // SmartService reports whole seconds, so the simulated tap must be later than the panel action.
+        await emit('WISYNC_1', scanNow(), '49703');
+        await waitFor('lecturer card is refused within a minute of closing', async () =>
+            (await live()).events.some(({ readerId, outcome }) => readerId === '49703' && outcome === 'reopen_too_soon'));
+        await reopenCooldown(closedAgain.closedAt);
         const cardReopenedAt = scanNow();
         await emit('WISYNC_1', cardReopenedAt, '49703');
         await waitFor('lecturer card reopens the list closed from the panel', async () => {

@@ -328,6 +328,9 @@ router.post('/sessions', auditAction('ATTENDANCE', 'Otwarto listę obecności z 
             await projectRoom(tx, roomKey);
             const scan = await tx.attendanceScan.findUniqueOrThrow({ where: { id: opening.id }, select: { outcome: true } });
             const session = await tx.attendanceSession.findFirst({ where: { ...occurrence, roomKey }, include: members });
+            if (scan.outcome === 'reopen_too_soon') {
+                throw new RequestError(409, 'Listę można ponownie otworzyć minutę po jej zamknięciu.');
+            }
             if (!session || scan.outcome !== 'opened') {
                 throw new RequestError(409, 'Nie udało się otworzyć listy w wybranej grupie.');
             }

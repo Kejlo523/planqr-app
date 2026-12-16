@@ -24,6 +24,7 @@ export const outcomeLabel: Record<string, string> = {
   reader_without_pair: "Czytnik bez pary wejście–wyjście",
   reader_without_group: "Czytnik poza grupą RCP",
   close_too_soon: "Na zamknięcie listy trzeba odczekać minutę",
+  reopen_too_soon: "Na ponowne otwarcie listy trzeba odczekać minutę",
   exit_ignored: "Odbicie na wyjściu bez zamknięcia listy",
   wrong_entry_reader: "Wejście poza aktywną listą",
   room_in_use: "Sala ma już aktywną listę",

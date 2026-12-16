@@ -208,6 +208,7 @@ export default function KantechDisplays() {
 
 function DisplayPreview({ displayId }: { displayId: number }) {
   const [messages, setMessages] = useState<ReaderDisplayMessage[]>([]);
+  const [warning, setWarning] = useState<string | null>(null);
   const [error, setError] = useState(false);
   const [now, setNow] = useState(() => Date.now());
 
@@ -219,6 +220,7 @@ function DisplayPreview({ displayId }: { displayId: number }) {
         const feed = await readReaderDisplayFeed(displayId, controller.signal);
         if (controller.signal.aborted) return;
         setMessages(feed.messages);
+        setWarning(feed.warning ?? null);
         setNow(Date.parse(feed.serverTime));
         setError(false);
       } catch {
@@ -238,11 +240,13 @@ function DisplayPreview({ displayId }: { displayId: number }) {
   const visible = latest && now - Date.parse(latest.occurredAt) < MESSAGE_VISIBLE_MS ? latest : undefined;
   return (
     <div className="kantech-display-preview">
-      <div className="kantech-display-screen" data-tone={visible?.tone} aria-live="polite">
+      <div className="kantech-display-screen" data-tone={visible?.tone ?? (warning ? "warning" : undefined)} aria-live="polite">
         {visible ? <>
           <span className="kantech-display-screen__greeting">{visible.greeting}</span>
           <span className="kantech-display-screen__text">{visible.text}</span>
-        </> : <span className="kantech-display-screen__idle">Odbij kartę</span>}
+        </> : warning
+          ? <span className="kantech-display-screen__text">{warning}</span>
+          : <span className="kantech-display-screen__idle">Odbij kartę</span>}
       </div>
       {error && <p role="alert" className="kantech-monitor__error">Nie udało się pobrać komunikatów.</p>}
       {messages.length > 0 && <ol className="kantech-display-history" aria-label="Ostatnie komunikaty">

@@ -44,6 +44,7 @@ export interface AttendanceDraft {
   group?: string | null;
   exitReaderId?: string | null;
   readerGroup?: boolean;
+  readersOffline?: boolean;
   rows: AttendanceRow[];
   loadedAt?: string | null;
   doorId?: string | null;
@@ -158,6 +159,7 @@ export const applyAttendanceListToDraft = (
   group: attendanceList.group,
   exitReaderId: attendanceList.exitReaderId,
   readerGroup: attendanceList.readerGroup,
+  readersOffline: attendanceList.readersOffline,
   rows: createScannerAttendanceRows(attendanceList.students),
   loadedAt: attendanceList.generatedAt,
   doorId: attendanceList.doorId,

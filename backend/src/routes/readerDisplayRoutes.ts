@@ -8,6 +8,8 @@ import {
     authenticateDisplay, createDisplay, deleteDisplay, displayId, displayInput, DisplayConfigurationError,
     displayReaderIds, listDisplays, readDisplayFeed, rotateDisplayToken, updateDisplay,
 } from '../attendance/readerDisplays';
+import { attendanceDb } from '../attendance/store';
+import { READERS_OFFLINE_WARNING, readersOffline } from '../attendance/readerHealth';
 
 /** Feed read by the displays next to the readers with their own bearer token. */
 export const readerDisplayFeed = Router();
@@ -16,6 +18,10 @@ export const kantechDisplays = Router();
 
 const feedRateLimiter = createRateLimiter({ name: 'reader-display-feed', windowMs: 60 * 1000, max: 600 });
 const bearer = /^Bearer ([A-Za-z0-9_-]{20,128})$/;
+
+/** A standing warning while the display's readers do not reach PlanQR, e.g. when SmartService is down. */
+const displayWarning = async (readerIds: string[], now: Date) =>
+    await readersOffline(attendanceDb, readerIds, now) ? READERS_OFFLINE_WARNING : null;
 
 const noStore = (_req: Request, res: Response, next: () => void) => {
     res.set('Cache-Control', 'no-store');
@@ -31,7 +37,7 @@ const noStore = (_req: Request, res: Response, next: () => void) => {
  *     tags: [Kantech]
  *     security: [{ bearerAuth: [] }]
  *     responses:
- *       200: { description: Display name, server time and messages from the last minute, newest first }
+ *       200: { description: Display name, server time, a warning while its readers are offline, and messages from the last minute, newest first }
  *       401: { description: Missing or revoked display token }
  */
 readerDisplayFeed.get('/feed', feedRateLimiter, noStore, async (req, res) => {
@@ -46,6 +52,7 @@ readerDisplayFeed.get('/feed', feedRateLimiter, noStore, async (req, res) => {
         res.json({
             display: { id: display.id, name: display.name },
             serverTime: now.toISOString(),
+            warning: await displayWarning(display.readerIds, now),
             messages: await readDisplayFeed(display.readerIds, now),
         });
     } catch {
@@ -130,7 +137,11 @@ kantechDisplays.get('/:id/feed', async (req, res) => {
             return;
         }
         const now = new Date();
-        res.json({ serverTime: now.toISOString(), messages: await readDisplayFeed(readerIds, now) });
+        res.json({
+            serverTime: now.toISOString(),
+            warning: await displayWarning(readerIds, now),
+            messages: await readDisplayFeed(readerIds, now),
+        });
     } catch (error) {
         fail(res, error, 'Nie udało się pobrać komunikatów.');
     }

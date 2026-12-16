@@ -53,5 +53,5 @@ export const rotateReaderDisplayToken = (id: number) =>
 export const deleteReaderDisplay = (id: number) => request<void>(`${api}/${id}`, { method: "DELETE" });
 
 export const readReaderDisplayFeed = (id: number, signal?: AbortSignal) =>
-  request<{ serverTime: string; messages: ReaderDisplayMessage[] }>(`${api}/${id}/feed`, { signal },
+  request<{ serverTime: string; warning?: string | null; messages: ReaderDisplayMessage[] }>(`${api}/${id}/feed`, { signal },
     "Nie udało się pobrać komunikatów.");

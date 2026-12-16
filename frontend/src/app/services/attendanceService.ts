@@ -33,6 +33,7 @@ export interface LessonAttendanceList {
   group?: string | null;
   exitReaderId?: string | null;
   readerGroup?: boolean;
+  readersOffline?: boolean;
   lecturerId: string | null;
   lecturerUsername: string;
   lecturerDisplayName: string;
@@ -172,7 +173,7 @@ export async function chooseAttendanceLesson(scanId: string, key: string): Promi
 export interface AttendanceOpeningOptions {
   attendanceOpenMinutes: number;
   attendanceCutoffMinutes: number;
-  readerGroups: { id: number; name: string }[];
+  readerGroups: { id: number; name: string; readersOffline?: boolean }[];
 }
 
 export async function fetchAttendanceOpeningOptions(signal: AbortSignal): Promise<AttendanceOpeningOptions> {

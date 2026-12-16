@@ -150,7 +150,9 @@ Urządzenie odpytuje serwer mniej więcej co sekundę:
 curl -H "Authorization: Bearer <token>" https://planqr1.wi.zut.edu.pl/api/reader-displays/feed
 ```
 
-Odpowiedź zawiera `display`, `serverTime` i `messages` z ostatniej minuty, od najnowszych. Każdy komunikat ma `id` odbicia, `readerId`, `tone` (`success`, `info` albo `warning`), `greeting`, `text` i `occurredAt`. Urządzenie pokazuje każde `id` jeden raz. Błędny albo unieważniony token zwraca `401`.
+Odpowiedź zawiera `display`, `serverTime`, `warning` i `messages` z ostatniej minuty, od najnowszych. Każdy komunikat ma `id` odbicia, `readerId`, `tone` (`success`, `info` albo `warning`), `greeting`, `text` i `occurredAt`. Urządzenie pokazuje każde `id` jeden raz. Błędny albo unieważniony token zwraca `401`.
+
+Gdy czytnik wyświetlacza nie przesłał poprawnego raportu przez 45 sekund, np. przy awarii SmartService, `warning` zawiera stały komunikat dla studentów, a w innym przypadku ma wartość `null`. Ten sam stan widzi prowadzący w panelu otwartej listy i przy wyborze grupy RCP. Krótka przerwa uzupełnia się po przywróceniu połączenia, bo SmartService zwraca kilka ostatnich odbić czytnika. Odbić sprzed tego okna nie da się odtworzyć.
 
 | Metoda (administrator LDAP) | Działanie |
 | --- | --- |
